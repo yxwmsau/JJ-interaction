@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">RealityLink</string>
+    <string name="app_description">混合现实导购智能体</string>
+
+    <!-- AR View -->
+    <string name="ar_loading">正在加载AR视图...</string>
+    <string name="ar_tracking_lost">追踪丢失，请缓慢移动手机</string>
+    <string name="ar_place_hint">点击地面放置商品</string>
+
+    <!-- Search -->
+    <string name="search_hint">描述您想要的商品...</string>
+    <string name="search_button">搜索</string>
+    <string name="voice_input">语音输入</string>
+
+    <!-- 3D Reconstruction -->
+    <string name="reconstruction_progress">正在生成3D模型...</string>
+    <string name="reconstruction_complete">3D模型生成完成</string>
+    <string name="reconstruction_failed">3D模型生成失败</string>
+
+    <!-- Agent -->
+    <string name="agent_running">正在执行购买流程...</string>
+    <string name="agent_confirm">确认购买</string>
+    <string name="agent_cancel">取消</string>
+    <string name="agent_waiting_payment">请完成支付验证</string>
+
+    <!-- Errors -->
+    <string name="error_network">网络连接失败</string>
+    <string name="error_camera">相机初始化失败</string>
+    <string name="error_ar_not_supported">此设备不支持ARCore</string>
+</resources>

@@ -1,0 +1,48 @@
+# RealityLink Cloud Server Dependencies
+# FastAPI & Web
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+python-multipart==0.0.6
+websockets==12.0
+
+# AI/ML Core
+torch==2.2.0
+torchvision==0.17.0
+transformers==4.38.0
+accelerate==0.27.0
+safetensors==0.4.2
+
+# Image Processing
+Pillow==10.2.0
+opencv-python==4.9.0.80
+numpy==1.26.4
+
+# 3D Reconstruction - RMBG (Background Removal)
+# huggingface_hub for model downloads
+
+# 3D Reconstruction - Zero123++ (Multi-view Generation)
+diffusers==0.27.0
+
+# 3D Reconstruction - LGM (Gaussian Generation)
+plyfile==1.0.3
+trimesh==4.1.4
+pygltflib==1.16.1
+
+# VLM (MiniCPM-V)
+# Uses transformers + custom code
+
+# Database & Caching
+redis==5.0.1
+aioredis==2.0.1
+
+# Utilities
+pydantic==2.6.1
+pydantic-settings==2.2.0
+python-dotenv==1.0.1
+httpx==0.26.0
+aiofiles==23.2.1
+loguru==0.7.2
+
+# Testing
+pytest==8.0.0
+pytest-asyncio==0.23.4
