@@ -10,6 +10,7 @@ Architecture:
 """
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
+from fastapi import Response
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 import sys
@@ -59,17 +60,17 @@ app = FastAPI(
     - `/api/v1/retrieval/search` - 商品检索
 
     ### Phase 2: 瞬时3D重构
-    - `/api/v1/reconstruction/remove-background` - 智能去背 (RMBG-2.0)
-    - `/api/v1/reconstruction/generate-multiview` - 多视角生成 (Zero123++)
-    - `/api/v1/reconstruction/generate-3dgs` - 3D高斯生成 (LGM)
-    - `/api/v1/reconstruction/pipeline` - 完整3D重构流水线
+    - `/api/v1/reconstruction/remove-background` - 智能去背 (BiRefNet ✅)
+    - `/api/v1/reconstruction/generate-multiview` - 多视角生成 (Zero123++ ⚠️占位)
+    - `/api/v1/reconstruction/generate-3dgs` - 3D高斯生成 (LGM ❌占位)
+    - `/api/v1/reconstruction/pipeline` - 完整3D重构流水线 (❌占位)
 
     ### Phase 4: 代理执行
-    - `/api/v1/agent/execute` - AutoGLM购物代理
+    - `/api/v1/agent/execute` - 代理执行 (⚠️部分能力为占位)
 
     ## 技术栈
-    - MiniCPM-V 4.5: 端侧/云端VLM
-    - RMBG-2.0: 背景移除
+    - Qwen2-VL: 视觉语言模型 (VLM)
+    - BiRefNet: 背景移除
     - Zero123++ v1.2: 多视角生成
     - LGM: 3D高斯模型生成
     - Open-AutoGLM: GUI自动化代理
@@ -92,6 +93,12 @@ app.include_router(health.router, prefix="/api/v1", tags=["Health"])
 app.include_router(retrieval.router, prefix="/api/v1/retrieval", tags=["Phase 1: Retrieval"])
 app.include_router(reconstruction.router, prefix="/api/v1/reconstruction", tags=["Phase 2: 3D Reconstruction"])
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Phase 4: Agent"])
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    # Browsers request this automatically; return 204 to avoid noisy 404 logs.
+    return Response(status_code=204)
 
 
 @app.get("/")

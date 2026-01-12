@@ -19,6 +19,11 @@ async def health_check():
 async def models_status():
     """Check loaded models status."""
     return {
+        # Implemented services
+        "birefnet": {"model": settings.birefnet_model, "loaded": False},
+        "qwen2vl": {"model": settings.qwen2vl_model, "loaded": False},
+
+        # Present in config, but not wired end-to-end (yet)
         "rmbg": {"model": settings.rmbg_model, "loaded": False},
         "zero123": {"model": settings.zero123_model, "loaded": False},
         "lgm": {"model": settings.lgm_model, "loaded": False},

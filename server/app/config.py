@@ -8,14 +8,44 @@ RealityLink Server Configuration
 - 深度估计: Depth Anything 3 (+23.6%) / DA V2
 - GUI Agent: Mobile-Agent-v3 / AutoGLM
 """
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 from functools import lru_cache
 from typing import Optional, Literal
 import os
+from pathlib import Path
+
+
+def _repo_root() -> Path:
+    # server/app/config.py -> server/app -> server -> repo
+    return Path(__file__).resolve().parents[2]
+
+
+def _default_device() -> str:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda"
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return "mps"
+        return "cpu"
+    except Exception:
+        return "cpu"
+
+
+_DEFAULT_MODEL_BASE = _repo_root() / "models"
 
 
 class Settings(BaseSettings):
     """Application settings with environment variable support."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        # Allow fields like model_base_path / model_url without warnings.
+        protected_namespaces=(),
+    )
 
     # Server
     app_name: str = "RealityLink Server"
@@ -24,13 +54,14 @@ class Settings(BaseSettings):
     port: int = 8000
 
     # Model Paths (使用项目根目录的绝对路径)
-    model_base_path: str = "/Users/boannn/codes/3d_ar_agent/models"
+    model_base_path: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE))
 
     # ==================== Background Removal ====================
     # BiRefNet: 支持2048x2048高分辨率 (已下载测试通过)
     # RMBG-2.0: 需要HuggingFace授权
-    birefnet_model: str = "/Users/boannn/codes/3d_ar_agent/models/birefnet"
-    rmbg_model: str = "briaai/RMBG-2.0"  # 需授权
+    birefnet_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "birefnet"))
+    # Prefer local download directory; you can override via env var RMBG_MODEL.
+    rmbg_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "rmbg-2.0"))
     background_removal_engine: Literal["birefnet", "rmbg"] = "birefnet"
 
     # ==================== 3D Reconstruction ====================
@@ -39,8 +70,8 @@ class Settings(BaseSettings):
     reconstruction_engine: Literal["lgm", "sharp"] = "lgm"
 
     # LGM (已下载)
-    zero123_model: str = "/Users/boannn/codes/3d_ar_agent/models/zero123plus-v1.2"
-    lgm_model: str = "/Users/boannn/codes/3d_ar_agent/models/lgm"
+    zero123_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "zero123plus-v1.2"))
+    lgm_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "lgm"))
 
     # Apple SHARP (待开源)
     sharp_model: str = "apple/sharp"
@@ -51,10 +82,10 @@ class Settings(BaseSettings):
     vlm_engine: Literal["qwen2vl", "minicpm", "fastvlm"] = "qwen2vl"
 
     # Qwen2-VL (已下载)
-    qwen2vl_model: str = "/Users/boannn/codes/3d_ar_agent/models/qwen2-vl-2b"
+    qwen2vl_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "qwen2-vl-2b"))
 
     # MiniCPM-V (需授权)
-    minicpm_model: str = "openbmb/MiniCPM-V-2_6"
+    minicpm_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "minicpm-v-2.6"))
 
     # Apple FastVLM (待开源)
     fastvlm_model: str = "apple/FastVLM-1.5B"
@@ -62,12 +93,15 @@ class Settings(BaseSettings):
 
     # ==================== Depth Estimation ====================
     # Depth Anything: 单目深度估计 (已下载测试通过)
-    depth_engine: Literal["da_small", "da3", "depth_pro"] = "da_small"
+    depth_engine: Literal["da3", "da_small", "depth_pro"] = "da3"
 
-    # Depth Anything Small (已下载)
-    depth_model: str = "/Users/boannn/codes/3d_ar_agent/models/depth-anything-small-hf"
+    # Depth Anything V3 (preferred)
+    depth_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "depth-anything-v3"))
 
-    # Depth Anything V3 (待开源)
+    # Optional fallback (older downloads)
+    depth_model_v2_small: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "depth-anything-v2-small"))
+
+    # Repo id (for reference / download scripts)
     depth_anything_3_model: str = "depth-anything/Depth-Anything-V3"
 
     # Apple Depth Pro (备选)
@@ -75,10 +109,13 @@ class Settings(BaseSettings):
 
     # ==================== GUI Agent ====================
     # GLM-4V-9B: 智谱AI出品，支持GUI理解 (已下载)
-    agent_engine: Literal["glm4v", "cogagent"] = "glm4v"
+    agent_engine: Literal["autoglm", "glm4v", "cogagent"] = "autoglm"
+
+    # AutoGLM-Phone-9B (planned)
+    autoglm_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "autoglm-phone-9b"))
 
     # GLM-4V (已下载)
-    glm4v_model: str = "/Users/boannn/codes/3d_ar_agent/models/glm-4v-9b"
+    glm4v_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "glm-4v-9b"))
 
     # CogAgent (备选)
     cogagent_model: str = "./models/cogagent"
@@ -89,7 +126,7 @@ class Settings(BaseSettings):
     redis_db: int = 0
 
     # GPU Settings
-    device: str = "mps"  # cuda / cpu / mps (Mac使用mps)
+    device: str = Field(default_factory=_default_device)  # cuda / cpu / mps
     gpu_memory_fraction: float = 0.9
 
     # 3D Generation Settings
@@ -100,9 +137,7 @@ class Settings(BaseSettings):
     max_concurrent_requests: int = 4
     request_timeout: int = 60
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
+    # (Pydantic v2 uses model_config above)
 
 
 @lru_cache()

@@ -3,13 +3,13 @@ Phase 2: Instant 3D Reconstruction Router
 瞬时3D重构
 
 技术栈:
-- RMBG-2.0: 智能去背
+- BiRefNet: 智能去背
 - Zero123++ v1.2: 多视角幻觉生成
 - LGM: 3D高斯模型生成
 """
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Optional
 from loguru import logger
 import io
@@ -27,6 +27,7 @@ class ReconstructionConfig(BaseModel):
 
 class ReconstructionResponse(BaseModel):
     """3D重构响应"""
+    model_config = ConfigDict(protected_namespaces=())
     task_id: str
     status: str
     model_url: Optional[str] = None

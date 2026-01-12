@@ -3,7 +3,7 @@ Phase 1: Intent Perception & Multimodal Retrieval Router
 意图感知与多模态检索
 
 技术栈:
-- MiniCPM-V 4.5: 多模态意图理解
+- Qwen2-VL: 多模态意图理解
 - Query Rewrite Agent: 结构化搜索词生成
 """
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
