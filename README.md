@@ -31,6 +31,9 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 │   └─────────┘ └─────────┘   └─────────────────────┘             │
 └─────────────────────────────────────────────────────────────────┘
 ```
+<img width="661" height="521" alt="流程 drawio" src="https://github.com/user-attachments/assets/bfd3a834-5c83-49ba-b7c0-09190721793f" />
+
+
 
 ---
 
@@ -55,8 +58,9 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 | **3DGS生成** | `gaussian_generation.py` | **返回随机数据** | LGM没有标准API，见下文详解 |
 | **视觉定位** | `agent_service.py` | **返回固定坐标** | GLM-4V grounding未集成，见下文详解 |
 | **商品检索** | `retrieval.py` | Mock数据 | 需要对接电商API |
-| **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |
+| **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |  
 
+###### https://github.com/endlessbh/AR_test
 ---
 
 ## 未完成模块详解
@@ -228,6 +232,191 @@ curl -X POST "http://localhost:8000/api/v1/reconstruction/generate-3dgs"
 | LGM | 4.7GB | 3DGS生成 | HuggingFace |
 | GLM-4V-9B | 18GB | GUI Agent | ModelScope |
 | MiniCPM-V | 15GB | VLM备选 | ModelScope |
+
+---
+
+## Android 端开发指南
+
+### 在 Android Studio 中使用本项目
+
+#### 1. 环境准备
+- **Android Studio**: 下载最新版 [Android Studio](https://developer.android.com/studio)
+- **JDK**: Java 17 (Android Studio 自带)
+- **Android SDK**: API 26+ (Android 8.0+)
+- **设备**: 
+  - 测试UI: Android模拟器或真机均可
+  - 测试AR功能: **必须使用支持ARCore的真机** ([设备列表](https://developers.google.com/ar/devices))
+
+---
+
+#### 2. 打开项目
+
+1. 启动 Android Studio
+2. 选择 **File → Open**
+3. 导航到 `RealityLink/android` 目录
+4. 点击 **OK**
+5. 等待 Gradle 同步完成（首次需要下载依赖，约 5-10 分钟）
+
+**如果遇到 Gradle 同步失败**：
+- 检查网络连接
+- 或配置 Gradle 镜像加速（阿里云/腾讯云）
+
+---
+
+#### 3. 创建虚拟设备（可选）
+
+如果没有真机，可以创建模拟器：
+
+1. 点击工具栏 **Device Manager** 图标
+2. 点击 **Create Device**
+3. 选择设备: **Pixel 6** 或更高
+4. 选择系统镜像: **API 33 (Android 13)** 或 **API 34 (Android 14)**
+   - 架构选择 **x86_64** (速度更快)
+5. 点击 **Finish**
+
+⚠️ **注意**: 模拟器不支持 ARCore，AR 功能需要真机测试
+
+---
+
+#### 4. 连接真机（推荐）
+
+**真机配置步骤**：
+```
+1. 手机设置 → 关于手机 → 连续点击"版本号"7次（开启开发者模式）
+2. 设置 → 开发者选项 → 启用"USB调试"
+3. USB 连接电脑，手机弹出授权提示，点击"允许"
+4. Android Studio 顶部设备下拉菜单会显示你的手机
+```
+
+**真机要求**：
+- Android 8.0+ (API 26+)
+- 支持 ARCore（Google Pixel、三星 Galaxy S/Note 系列、华为 P/Mate 系列等）
+- 支持 Vulkan 1.0+（大部分 2018 年后的旗舰机）
+
+---
+
+#### 5. 运行应用
+
+1. 选择设备: 顶部工具栏设备下拉菜单
+2. 点击绿色 **Run** 按钮 (或按 `Shift + F10`)
+3. 等待编译完成（首次约 2-3 分钟）
+4. 应用会自动安装并启动
+
+**查看日志**：
+- 底部 **Logcat** 面板查看运行日志
+- 搜索 `RealityLink` 过滤应用日志
+
+---
+
+#### 6. 项目结构
+
+```
+android/
+├── app/
+│   ├── src/main/
+│   │   ├── java/com/realitylink/
+│   │   │   ├── MainActivity.kt          # 主界面（已实现UI框架）
+│   │   │   ├── ar/
+│   │   │   │   └── ARGaussianView.kt   # AR渲染视图（待实现）
+│   │   │   ├── network/
+│   │   │   │   ├── ApiClient.kt        # 网络请求客户端
+│   │   │   │   └── RealityLinkApi.kt   # API接口定义
+│   │   │   └── ui/theme/               # Material 3 主题
+│   │   ├── cpp/                        # C++ 原生代码
+│   │   │   ├── gaussian_renderer.cpp   # 3DGS 渲染（待实现）
+│   │   │   └── depth_processor.cpp     # 深度处理
+│   │   ├── res/                        # 资源文件
+│   │   └── AndroidManifest.xml         # 应用配置
+│   └── build.gradle.kts                # 应用级构建配置
+├── build.gradle.kts                     # 项目级构建配置
+└── gradle.properties                    # Gradle 配置
+```
+
+---
+
+#### 7. 修改服务器地址
+
+连接云端服务前，需要配置服务器地址：
+
+打开 `android/app/src/main/java/com/realitylink/network/ApiClient.kt`，修改：
+
+```kotlin
+private const val BASE_URL = "http://10.0.2.2:8000/"  // 默认值
+```
+
+**修改为**：
+- **模拟器访问本机**: `http://10.0.2.2:8000/`
+- **真机访问局域网电脑**: `http://192.168.x.x:8000/` (替换为你的电脑IP)
+  - Windows 查看IP: `ipconfig`
+  - Mac/Linux 查看IP: `ifconfig`
+- **真机访问云服务器**: `http://你的服务器IP:8000/`
+
+---
+
+#### 8. 常用开发操作
+
+| 操作 | 快捷键 | 说明 |
+|------|--------|------|
+| 运行 | `Shift + F10` | 编译并运行 |
+| 调试 | `Shift + F9` | 断点调试 |
+| 停止 | `Ctrl + F2` | 停止运行 |
+| 查找文件 | `Ctrl + Shift + N` | 快速打开文件 |
+| 格式化代码 | `Ctrl + Alt + L` | 自动格式化 |
+| Apply Changes | `Ctrl + F10` | 热更新 UI 代码 |
+
+---
+
+#### 9. 当前功能状态
+
+| 模块 | 状态 | 说明 |
+|------|------|------|
+| 主界面 | ✅ | 四大功能模块展示 |
+| Phase 1 界面 | ✅ | 意图感知与检索占位 |
+| Phase 2 界面 | ✅ | 3D重构流程展示 |
+| Phase 3 界面 | ✅ | AR渲染提示页面 |
+| Phase 4 界面 | ✅ | Agent执行界面 |
+| 网络请求 | 🔄 | 需启动云端服务 |
+| ARCore 渲染 | ❌ | 待实现 Vulkan 渲染 |
+| 3DGS 显示 | ❌ | 待实现 C++ 渲染器 |
+
+---
+
+#### 10. 常见问题
+
+**Q: Gradle 同步失败**  
+A: 检查网络，或在 `gradle.properties` 中配置镜像：
+```properties
+systemProp.https.proxyHost=mirrors.aliyun.com
+systemProp.https.proxyPort=443
+```
+
+**Q: 模拟器启动很慢**  
+A: 
+1. 确保启用了硬件加速（Intel HAXM / AMD Hypervisor）
+2. 选择 x86_64 架构的系统镜像
+3. 增加模拟器 RAM 到 4GB+
+
+**Q: 真机连接不上**  
+A:
+1. 检查 USB 线质量（建议原装线）
+2. 手机设置中重新授权 USB 调试
+3. 运行 `adb devices` 检查设备识别
+
+**Q: 编译报错 "Native library not found"**  
+A: 正常现象，C++ 库尚未编译，不影响 UI 测试
+
+**Q: AR 功能测试**  
+A: **必须使用支持 ARCore 的真机**，模拟器不支持
+
+---
+
+#### 11. 下一步开发
+
+1. **UI 完善**: 添加商品卡片、图片选择器、加载动画
+2. **网络集成**: 实现真实的 API 调用
+3. **AR 渲染**: 完成 C++ Vulkan 3DGS 渲染器
+4. **相机集成**: 使用 CameraX 实现相机预览
+5. **权限管理**: 添加相机、存储权限请求
 
 ---
 
