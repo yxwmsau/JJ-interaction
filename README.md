@@ -55,8 +55,9 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 | **3DGS生成** | `gaussian_generation.py` | **返回随机数据** | LGM没有标准API，见下文详解 |
 | **视觉定位** | `agent_service.py` | **返回固定坐标** | GLM-4V grounding未集成，见下文详解 |
 | **商品检索** | `retrieval.py` | Mock数据 | 需要对接电商API |
-| **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |
+| **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |  
 
+###### https://github.com/endlessbh/AR_test
 ---
 
 ## 未完成模块详解
