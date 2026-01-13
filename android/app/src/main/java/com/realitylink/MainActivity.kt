@@ -14,9 +14,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import com.realitylink.ar.ARViewActivity
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.realitylink.ui.IntentPerceptionViewModel
+import com.realitylink.ui.IntentUiState
+import com.realitylink.ui.ReconstructionStepId
+import com.realitylink.ui.StepInfo
+import com.realitylink.ui.StepStatus
+import com.realitylink.ui.ReconstructionViewModel
 import com.realitylink.ui.theme.RealityLinkTheme
 
 /**
@@ -254,6 +264,8 @@ fun FeatureCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IntentPerceptionScreen(onBack: () -> Unit) {
+    val vm: IntentPerceptionViewModel = viewModel()
+    val state by vm.state.collectAsState()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -285,7 +297,10 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
-                        onClick = { /* TODO: 启动相机 */ },
+                        onClick = {
+                            // TODO: integrate CameraX / image picker.
+                            // For now call VM only when you have a real image.
+                        },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Face, null)
@@ -331,10 +346,21 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        "检索结果将显示在这里",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    when (state) {
+                        is IntentUiState.Idle -> Text(
+                            "等待分析/检索",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        is IntentUiState.Loading -> CircularProgressIndicator()
+                        is IntentUiState.Success -> Text(
+                            "分析完成：${(state as IntentUiState.Success).data.styleDetected}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        is IntentUiState.Error -> Text(
+                            "失败：${(state as IntentUiState.Error).message}",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }
@@ -344,6 +370,9 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreeDReconstructionScreen(onBack: () -> Unit) {
+    val vm: ReconstructionViewModel = viewModel()
+    val state by vm.state.collectAsState()
+    val context = LocalContext.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -363,62 +392,154 @@ fun ThreeDReconstructionScreen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 流程步骤
-            ReconstructionStep("1. 背景移除", "BiRefNet", "✅ 已实现")
-            ReconstructionStep("2. 深度估计", "Depth Anything V2", "✅ 已实现")
-            ReconstructionStep("3. 多视角生成", "Zero123++", "⚠️ 未测试")
-            ReconstructionStep("4. 3DGS生成", "LGM", "🔴 待完成")
+            Text(
+                "按流程图做 Stepper。默认走本地占位逻辑，不依赖 server 部署。",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            // Stepper
+            state.steps.forEach { step ->
+                ReconstructionStepCard(
+                    step = step,
+                    isActive = step.id == state.activeStep,
+                )
+            }
+
+            // 运行信息
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("当前步骤：${titleOf(state.activeStep)}", fontWeight = FontWeight.SemiBold)
+                    Text("taskId：${state.taskId ?: "-"}", fontSize = 12.sp)
+                    Text("本地模型：${state.localModelPath ?: "-"}", fontSize = 12.sp)
+                }
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 
             // 操作按钮
             Button(
-                onClick = { /* TODO: 选择图片 */ },
+                onClick = {
+                    when (state.activeStep) {
+                        ReconstructionStepId.PickImage -> vm.selectImage()
+                        ReconstructionStepId.RemoveBackground -> vm.runRemoveBackground()
+                        ReconstructionStepId.GenerateMultiview -> vm.runGenerateMultiview()
+                        ReconstructionStepId.Generate3D -> vm.runGenerate3D()
+                        ReconstructionStepId.DownloadModel -> vm.runDownloadModel()
+                        ReconstructionStepId.OpenAR -> {
+                            vm.markOpenARReady()
+                            context.startActivity(Intent(context, ARViewActivity::class.java))
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.Add, null)
+                Icon(Icons.Default.PlayArrow, null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("选择商品图片")
+                Text(actionLabel(state.activeStep))
             }
 
             OutlinedButton(
-                onClick = { /* TODO: 开始重构 */ },
+                onClick = { context.startActivity(Intent(context, ARViewActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = false
+                enabled = true
             ) {
-                Icon(Icons.Default.Create, null)
+                Icon(Icons.Default.ArrowForward, null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("开始3D重构（服务器未启动）")
+                Text("跳过流程，直接进入 AR")
             }
         }
     }
 }
 
 @Composable
-fun ReconstructionStep(title: String, tech: String, status: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+fun ReconstructionStepCard(step: StepInfo, isActive: Boolean) {
+    val borderColor = when {
+        isActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outline
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActive) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background,
+        ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            StatusDot(step.status)
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(step.title, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    tech,
+                    step.tech,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (!step.detail.isNullOrBlank()) {
+                    Text(
+                        step.detail!!,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            Text(status, fontSize = 12.sp)
+            Text(statusText(step.status), fontSize = 12.sp)
         }
     }
+}
+
+@Composable
+private fun StatusDot(status: StepStatus) {
+    val color = when (status) {
+        StepStatus.NotStarted -> MaterialTheme.colorScheme.outline
+        StepStatus.Running -> MaterialTheme.colorScheme.primary
+        StepStatus.Success -> Color(0xFF2E7D32)
+        StepStatus.Failed -> MaterialTheme.colorScheme.error
+    }
+    Box(
+        modifier = Modifier
+            .size(12.dp)
+            .background(color, RoundedCornerShape(6.dp))
+    )
+}
+
+private fun titleOf(step: ReconstructionStepId): String = when (step) {
+    ReconstructionStepId.PickImage -> "选择商品图片"
+    ReconstructionStepId.RemoveBackground -> "去底"
+    ReconstructionStepId.GenerateMultiview -> "一生多"
+    ReconstructionStepId.Generate3D -> "建模"
+    ReconstructionStepId.DownloadModel -> "下载模型"
+    ReconstructionStepId.OpenAR -> "进入 AR"
+}
+
+private fun actionLabel(step: ReconstructionStepId): String = when (step) {
+    ReconstructionStepId.PickImage -> "选择商品图片（占位）"
+    ReconstructionStepId.RemoveBackground -> "执行去底"
+    ReconstructionStepId.GenerateMultiview -> "生成多视角"
+    ReconstructionStepId.Generate3D -> "生成 3D"
+    ReconstructionStepId.DownloadModel -> "下载模型"
+    ReconstructionStepId.OpenAR -> "进入 AR"
+}
+
+private fun statusText(status: StepStatus): String = when (status) {
+    StepStatus.NotStarted -> "未开始"
+    StepStatus.Running -> "运行中"
+    StepStatus.Success -> "完成"
+    StepStatus.Failed -> "失败"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ARRenderingScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -468,10 +589,12 @@ fun ARRenderingScreen(onBack: () -> Unit) {
                 }
 
                 Button(
-                    onClick = { /* TODO: 启动AR */ },
-                    enabled = false
+                    onClick = {
+                        context.startActivity(Intent(context, ARViewActivity::class.java))
+                    },
+                    enabled = true
                 ) {
-                    Text("启动AR相机（待实现）")
+                    Text("启动AR相机")
                 }
             }
         }

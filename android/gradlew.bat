@@ -70,7 +70,17 @@ goto fail
 :execute
 @rem Setup the command line
 
-set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar
+@rem ---------------------------------------------------------------------------
+@rem Self-heal: some repos miss gradle-wrapper.jar. Bootstrap it from Gradle distro.
+@rem ---------------------------------------------------------------------------
+if not exist "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" (
+	echo.
+	echo Gradle wrapper jar missing. Bootstrapping... 1>&2
+	powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $props=Join-Path $env:APP_HOME 'gradle\\wrapper\\gradle-wrapper.properties'; if (!(Test-Path $props)) { throw ('Missing: ' + $props) }; $url=(Select-String -Path $props -Pattern '^distributionUrl=').Line -replace '^distributionUrl=',''; $url=$url -replace '\\:','://'; if ($url -notmatch 'gradle-([^/]+?)-bin\\.zip$') { throw ('Unrecognized distributionUrl: ' + $url) }; $ver=$Matches[1]; $zip=Join-Path $env:TEMP (\"gradle-$ver-bin.zip\"); if (!(Test-Path $zip)) { $urls=@($url, (\"https://downloads.gradle.org/distributions/gradle-$ver-bin.zip\")); $ok=$false; foreach($u in $urls){ try { Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing; $ok=$true; break } catch { } }; if (-not $ok) { throw ('Failed to download Gradle distribution: ' + $ver) } }; $tmp=Join-Path $env:TEMP (\"gradle-wrapper-bootstrap-$ver\"); Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path $tmp | Out-Null; tar -xf $zip -C $tmp (\"gradle-$ver/lib/plugins/gradle-wrapper-$ver.jar\") (\"gradle-$ver/lib/gradle-wrapper-shared-$ver.jar\"); $dst=Join-Path $env:APP_HOME 'gradle\\wrapper'; New-Item -ItemType Directory -Path $dst -Force | Out-Null; Copy-Item (Join-Path $tmp (\"gradle-$ver\\lib\\plugins\\gradle-wrapper-$ver.jar\")) (Join-Path $dst 'gradle-wrapper.jar') -Force; Copy-Item (Join-Path $tmp (\"gradle-$ver\\lib\\gradle-wrapper-shared-$ver.jar\")) (Join-Path $dst 'gradle-wrapper-shared.jar') -Force"
+	if %ERRORLEVEL% neq 0 goto fail
+)
+
+set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar;%APP_HOME%\gradle\wrapper\gradle-wrapper-shared.jar
 
 
 @rem Execute Gradle
