@@ -10,13 +10,13 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
-    <!-- ARCore requirement -->
-    <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
+    <!-- ARCore requirement (optional for emulator/dev builds) -->
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="true" />
 
-    <!-- Vulkan for 3DGS rendering -->
-    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
-    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true" />
+    <!-- Vulkan for 3DGS rendering (optional: app can still run without native renderer) -->
+    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="false" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="false" />
 
     <application
         android:allowBackup="true"
@@ -32,7 +32,7 @@
         <!-- ARCore metadata -->
         <meta-data
             android:name="com.google.ar.core"
-            android:value="required" />
+            android:value="optional" />
 
         <!-- Main Activity -->
         <activity

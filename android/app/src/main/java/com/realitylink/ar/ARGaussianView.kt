@@ -60,6 +60,8 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
         }
     }
 
+    fun hasSession(): Boolean = session != null
+
     /** Resume ARCore tracking (call alongside GLSurfaceView.onResume()). */
     fun resumeAR() {
         try {
