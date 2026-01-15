@@ -130,6 +130,8 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
                 lightEstimationMode = Config.LightEstimationMode.ENVIRONMENTAL_HDR
                 // 启用平面检测
                 planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
+                // 启用 Instant Placement
+                instantPlacementMode = Config.InstantPlacementMode.LOCAL_Y_UP
                 // 启用自动对焦
                 focusMode = Config.FocusMode.AUTO
             }
@@ -175,11 +177,15 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
      * @param plyPath PLY文件路径
      */
     fun loadGaussianModel(plyPath: String) {
-        if (!nativeAvailable) {
-            return
+        // Prefer native if available
+        if (nativeAvailable) {
+            nativeRendererPtr = nativeLoadGaussianModel(plyPath)
+            renderer.setNativeRenderer(nativeRendererPtr)
+        } else {
+            // Fallback to simple renderer for testing
+            android.util.Log.i("ARGaussianView", "Native renderer unavailable, using SimplePlyRenderer for test.")
+            renderer.loadSimpleModel("bird_rgba.ply") // Use the asset file name
         }
-        nativeRendererPtr = nativeLoadGaussianModel(plyPath)
-        renderer.setNativeRenderer(nativeRendererPtr)
     }
 
     /**
@@ -328,12 +334,21 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     
     // 使用 Google 官方优化的 BackgroundRenderer
     internal val backgroundRenderer = BackgroundRenderer()
+
+    // Simple renderer for testing
+    private val simplePlyRenderer = com.realitylink.ar.rendering.SimplePlyRenderer()
+    private var pendingSimpleModelPath: String? = null
+    private var simpleRendererInitialized = false
     
     /**
      * 设置Context（用于初始化渲染器）
      */
     fun setContext(ctx: Context) {
         context = ctx
+    }
+
+    fun loadSimpleModel(path: String) {
+        pendingSimpleModelPath = path
     }
     
     private data class TapEvent(val x: Float, val y: Float)
@@ -451,15 +466,35 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
 
         // Handle tap -> create/replace Anchor
         queuedTap.getAndSet(null)?.let { tap ->
-            val hitResults = frame.hitTest(tap.x, tap.y)
-            for (hit in hitResults) {
-                val trackable = hit.trackable
-                if (trackable is Plane && trackable.isPoseInPolygon(hit.hitPose)) {
-                    anchor?.detach()
-                    anchor = hit.createAnchor()
-                    modelPose = hit.hitPose
-                    break
+            try {
+                // 使用 ARCore 的 hitTest (支持 Instant Placement)
+                val hitResults = frame.hitTest(tap.x, tap.y)
+                var handled = false
+                
+                for (hit in hitResults) {
+                    val trackable = hit.trackable
+                    // 检查是否击中了平面
+                    val isPlane = (trackable is Plane && trackable.isPoseInPolygon(hit.hitPose))
+                    // 检查是否是 Instant Placement 点
+                    val isInstantPlacement = (trackable is InstantPlacementPoint)
+
+                    if (isPlane || isInstantPlacement) {
+                        anchor?.detach()
+                        anchor = hit.createAnchor()
+                        modelPose = hit.hitPose
+                        android.util.Log.i("ARGaussianRenderer", "✅ HIT Success: ${if(isPlane) "Plane" else "InstantPlacement"}")
+                        handled = true
+                        break
+                    }
                 }
+                
+                if (!handled) {
+                    android.util.Log.w("ARGaussianRenderer", "⚠️ 点击未命中任何平面或特征点。请多移动设备。")
+                }
+                Unit // 显式返回 Unit，避免 if 被视为表达式且缺省 else 分支的编译错误
+            } catch (e: Exception) {
+                // 捕获 hitTest 可能抛出的 FatalException (如 depth不可用)
+                android.util.Log.e("ARGaussianRenderer", "❌ hitTest 异常: ${e.message}")
             }
         }
 
@@ -467,9 +502,22 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
         val pose = anchor?.pose ?: modelPose
         pose?.toMatrix(modelMatrix, 0)
 
+        // Init simple renderer if pending
+        if (pendingSimpleModelPath != null && !simpleRendererInitialized && context != null) {
+            try {
+                simplePlyRenderer.createOnGlThread(context!!, pendingSimpleModelPath!!)
+                simpleRendererInitialized = true
+                android.util.Log.i("ARGaussianRenderer", "Initialized SimplePlyRenderer with ${pendingSimpleModelPath}")
+            } catch (e: Exception) {
+                android.util.Log.e("ARGaussianRenderer", "Failed to init SimplePlyRenderer", e)
+            }
+        }
+
         // Render 3DGS model
         if (nativeRendererPtr != 0L && pose != null) {
             nativeRenderFrame(nativeRendererPtr, viewMatrix, projectionMatrix, modelMatrix)
+        } else if (simpleRendererInitialized && pose != null) {
+            simplePlyRenderer.draw(viewMatrix, projectionMatrix, modelMatrix)
         }
 
         // Update light estimation

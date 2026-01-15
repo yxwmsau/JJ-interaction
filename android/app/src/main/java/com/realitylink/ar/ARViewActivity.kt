@@ -47,6 +47,8 @@ class ARViewActivity : ComponentActivity() {
                     }
                 }
             }
+            // 自动加载测试模型
+            loadGaussianModel("bird_rgba.ply")
         }
         root.addView(
             arView,
