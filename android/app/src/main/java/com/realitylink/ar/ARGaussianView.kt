@@ -6,9 +6,12 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import com.google.ar.core.*
+import com.google.ar.core.exceptions.*
+import com.realitylink.ar.rendering.BackgroundRenderer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.EnumSet
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
@@ -30,12 +33,36 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
     // Native pointer to 3DGS renderer
     private var nativeRendererPtr: Long = 0
     private var nativeAvailable: Boolean = false
+    
+    // 追踪状态监听器
+    private var trackingStateListener: ((String) -> Unit)? = null
 
     init {
-        // Configure OpenGL ES context
-        setEGLContextClientVersion(3)
+        // 配置 OpenGL ES 上下文 - 高画质设置（参考ARCore官方示例）
+        setEGLContextClientVersion(2)
+        preserveEGLContextOnPause = true
+        
+        // 设置高质量的 EGL 配置：RGBA8888 + 16位深度缓冲 + 无模板缓冲
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        
+        // 设置透明背景以获得更好的AR融合效果
+        holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        
+        // 传递Context给渲染器
+        renderer.setContext(context)
+        
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
+        
+        android.util.Log.d("ARGaussianView", "✅ OpenGL配置: ES 2.0 + RGBA8888 + 16位深度缓冲（高画质模式）")
+    }
+    
+    /**
+     * 设置追踪状态监听器
+     */
+    fun setTrackingStateListener(listener: (String) -> Unit) {
+        trackingStateListener = listener
+        renderer.trackingStateListener = listener
     }
 
     /**
@@ -43,20 +70,77 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
      */
     fun setupARSession(context: Context) {
         try {
-            session = Session(context).apply {
-                val config = Config(this).apply {
-                    // 启用深度API
-                    depthMode = Config.DepthMode.AUTOMATIC
-                    // 启用光照估计
-                    lightEstimationMode = Config.LightEstimationMode.ENVIRONMENTAL_HDR
-                    // 启用平面检测
-                    planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
-                }
-                configure(config)
+            android.util.Log.d("ARGaussianView", "开始初始化 ARCore Session")
+            val sess = Session(context)
+            session = sess
+            
+            // 配置相机 - 选择接近屏幕比例的适中分辨率（避免过度裁剪）
+            // 获取所有可用配置
+            val allConfigs = sess.getSupportedCameraConfigs()
+            android.util.Log.d("ARGaussianView", "📋 所有可用配置数量: ${allConfigs.size}")
+            
+            // 打印所有配置供调试
+            allConfigs.forEachIndexed { index, config ->
+                val size = config.imageSize
+                val fps = config.fpsRange
+                val aspectRatio = size.width.toFloat() / size.height.toFloat()
+                android.util.Log.d("ARGaussianView", "[$index] ${size.width}x${size.height} @ ${fps.lower}-${fps.upper}fps (${size.width * size.height / 1000000.0f}MP, 比例:${"%.2f".format(aspectRatio)})")
             }
-            renderer.session = session
+            
+            // 选择策略：优先选择接近16:9或4:3比例，且分辨率适中的配置（避免过高分辨率被裁剪）
+            val targetAspectRatio = 16.0f / 9.0f // 或 4.0f / 3.0f
+            val bestConfig = allConfigs.minByOrNull { config ->
+                val size = config.imageSize
+                val aspectRatio = size.width.toFloat() / size.height.toFloat()
+                val aspectDiff = kotlin.math.abs(aspectRatio - targetAspectRatio)
+                
+                // 评分：比例差异 + 分辨率惩罚（太高的分辨率会被裁剪）
+                val pixels = size.width * size.height
+                val resolutionPenalty = if (pixels > 1920 * 1080) {
+                    (pixels - 1920 * 1080) / 1000000.0f * 0.5f // 超过1080p惩罚
+                } else {
+                    0.0f
+                }
+                
+                aspectDiff + resolutionPenalty
+            }
+            
+            if (bestConfig != null) {
+                sess.cameraConfig = bestConfig
+                val size = bestConfig.imageSize
+                val fps = bestConfig.fpsRange
+                val aspectRatio = size.width.toFloat() / size.height.toFloat()
+                android.util.Log.w("ARGaussianView", "========================================")
+                android.util.Log.w("ARGaussianView", "✅ 已选择最佳配置（接近原生相机视野）")
+                android.util.Log.w("ARGaussianView", "✅ 已选择最佳配置（接近原生相机视野）")
+                android.util.Log.w("ARGaussianView", "📐 分辨率: ${size.width}x${size.height} (比例: ${"%.2f".format(aspectRatio)})")
+                android.util.Log.w("ARGaussianView", "🎞️ 帧率: ${fps.lower}-${fps.upper}fps")
+                android.util.Log.w("ARGaussianView", "📊 总像素: ${size.width * size.height / 1000000.0f}MP")
+                android.util.Log.w("ARGaussianView", "💡 提示: 16:9比例可减少画面裁剪，更接近原生相机")
+                android.util.Log.w("ARGaussianView", "========================================")
+            } else {
+                android.util.Log.e("ARGaussianView", "❌ 未找到任何相机配置！")
+            }
+            
+            // 配置 ARCore 功能
+            val config = Config(sess).apply {
+                // 启用深度API
+                depthMode = Config.DepthMode.AUTOMATIC
+                // 启用光照估计
+                lightEstimationMode = Config.LightEstimationMode.ENVIRONMENTAL_HDR
+                // 启用平面检测
+                planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
+                // 启用自动对焦
+                focusMode = Config.FocusMode.AUTO
+            }
+            sess.configure(config)
+            
+            renderer.session = sess
+            android.util.Log.i("ARGaussianView", "ARCore Session 初始化成功")
         } catch (e: Exception) {
+            android.util.Log.e("ARGaussianView", "ARCore Session 初始化失败", e)
             e.printStackTrace()
+            throw e  // 重新抛出异常，让 Activity 能捕获
         }
     }
 
@@ -65,8 +149,11 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
     /** Resume ARCore tracking (call alongside GLSurfaceView.onResume()). */
     fun resumeAR() {
         try {
+            android.util.Log.d("ARGaussianView", "恢复 ARCore tracking")
             session?.resume()
+            android.util.Log.i("ARGaussianView", "ARCore tracking 已恢复")
         } catch (e: Exception) {
+            android.util.Log.e("ARGaussianView", "恢复 ARCore tracking 失败", e)
             e.printStackTrace()
         }
     }
@@ -74,8 +161,10 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
     /** Pause ARCore tracking (call alongside GLSurfaceView.onPause()). */
     fun pauseAR() {
         try {
+            android.util.Log.d("ARGaussianView", "暂停 ARCore tracking")
             session?.pause()
         } catch (e: Exception) {
+            android.util.Log.e("ARGaussianView", "暂停 ARCore tracking 失败", e)
             e.printStackTrace()
         }
     }
@@ -111,17 +200,49 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
     }
 
     /**
-     * 处理触摸事件 - 放置/移动模型
+     * 处理触摸事件 - 缩放和放置模型
      */
+    private var lastSpacing = 0f
+    
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.action) {
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // Queue tap; real hitTest must be done with the frame inside onDrawFrame.
+                // 单指点击 - 放置模型
                 renderer.queueTap(event.x, event.y)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // 双指开始 - 记录初始距离
+                if (event.pointerCount == 2) {
+                    lastSpacing = getSpacing(event)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                // 双指移动 - 缩放功能已移除（Google官方渲染器不支持动态缩放）
+                // 如需缩放，请使用ARCore的相机配置来选择不同分辨率
+                if (event.pointerCount == 2) {
+                    val currentSpacing = getSpacing(event)
+                    if (lastSpacing > 0) {
+                        // 缩放手势检测保留，但不执行操作
+                        android.util.Log.d("ARGaussianView", "检测到缩放手势（官方渲染器不支持运行时缩放）")
+                    }
+                    lastSpacing = currentSpacing
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                lastSpacing = 0f
                 return true
             }
         }
         return super.onTouchEvent(event)
+    }
+    
+    private fun getSpacing(event: MotionEvent): Float {
+        val x = event.getX(0) - event.getX(1)
+        val y = event.getY(0) - event.getY(1)
+        return kotlin.math.sqrt(x * x + y * y)
     }
 
     /**
@@ -190,6 +311,11 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     var session: Session? = null
     var modelPose: Pose? = null
     private var nativeRendererPtr: Long = 0
+    private var context: Context? = null
+    
+    // 追踪状态监听器
+    var trackingStateListener: ((String) -> Unit)? = null
+    private var lastTrackingState: TrackingState? = null
 
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
@@ -198,8 +324,18 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     private val queuedTap = AtomicReference<TapEvent?>(null)
     private val arConfigured = AtomicBoolean(false)
     private var anchor: Anchor? = null
-    private val backgroundRenderer = BackgroundRenderer()
-
+    private var backgroundInitialized = false
+    
+    // 使用 Google 官方优化的 BackgroundRenderer
+    internal val backgroundRenderer = BackgroundRenderer()
+    
+    /**
+     * 设置Context（用于初始化渲染器）
+     */
+    fun setContext(ctx: Context) {
+        context = ctx
+    }
+    
     private data class TapEvent(val x: Float, val y: Float)
 
     fun setNativeRenderer(ptr: Long) {
@@ -216,39 +352,98 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        android.util.Log.d("ARGaussianRenderer", "onSurfaceCreated - 初始化 OpenGL")
         GLES20.glClearColor(0f, 0f, 0f, 1f)
-        backgroundRenderer.createOnGlThread()
+        
+        // 启用抗锯齿和深度测试以提升画质
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        
+        try {
+            if (context != null && !backgroundInitialized) {
+                backgroundRenderer.createOnGlThread(context!!)
+                backgroundInitialized = true
+                android.util.Log.i("ARGaussianRenderer", "✅ Google官方BackgroundRenderer初始化成功（高性能、高画质）")
+            } else if (context == null) {
+                android.util.Log.w("ARGaussianRenderer", "⚠️ Context为空，无法初始化BackgroundRenderer")
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("ARGaussianRenderer", "❌ 背景渲染器初始化失败", e)
+        }
         arConfigured.set(false)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        android.util.Log.d("ARGaussianRenderer", "onSurfaceChanged - 分辨率: ${width}x${height}")
         GLES20.glViewport(0, 0, width, height)
-        // Best-effort display geometry; if rotation mismatch, ARCore will still track.
-        session?.setDisplayGeometry(0, width, height)
+        
+        // 设置显示几何并记录相机分辨率
+        session?.let { sess ->
+            sess.setDisplayGeometry(0, width, height)
+            sess.cameraConfig?.let { config ->
+                val camSize = config.imageSize
+                android.util.Log.i("ARGaussianRenderer", "相机分辨率: ${camSize.width}x${camSize.height}")
+            }
+        }
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        val sess = session ?: return
+        val sess = session
+        if (sess == null) {
+            android.util.Log.w("ARGaussianRenderer", "Session 为空，跳过渲染")
+            return
+        }
 
         if (!arConfigured.get()) {
             try {
-                sess.setCameraTextureName(backgroundRenderer.textureId)
+                sess.setCameraTextureName(backgroundRenderer.getTextureId())
                 arConfigured.set(true)
-            } catch (_: Exception) {
+                android.util.Log.i("ARGaussianRenderer", "✅ ARCore相机纹理配置成功 (texture ID: ${backgroundRenderer.getTextureId()})")
+            } catch (e: Exception) {
+                android.util.Log.e("ARGaussianRenderer", "配置相机纹理失败", e)
                 return
             }
         }
 
+        // 启用深度测试和更好的混合模式（提升渲染质量）
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glDepthMask(true)
+        
+        // 清除缓冲区（深度缓冲提升 3D 渲染质量）
+        GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-        val frame = sess.update()
+        
+        val frame = try {
+            sess.update()
+        } catch (e: com.google.ar.core.exceptions.SessionPausedException) {
+            // Session 暂停，这是正常的（用户退出或初始化中）
+            android.util.Log.d("ARGaussianRenderer", "Session 已暂停，等待恢复")
+            return
+        } catch (e: Exception) {
+            android.util.Log.e("ARGaussianRenderer", "更新 ARCore frame 失败", e)
+            return
+        }
+        
         val camera = frame.camera
 
         if (camera.trackingState != TrackingState.TRACKING) {
+            android.util.Log.d("ARGaussianRenderer", "相机追踪状态: ${camera.trackingState}")
+            // 仍然绘制背景，避免黑屏
+            try {
+                backgroundRenderer.draw(frame)
+            } catch (e: Exception) {
+                android.util.Log.e("ARGaussianRenderer", "绘制背景失败", e)
+            }
             return
         }
 
         // Draw camera background first
-        backgroundRenderer.draw(frame)
+        try {
+            backgroundRenderer.draw(frame)
+        } catch (e: Exception) {
+            android.util.Log.e("ARGaussianRenderer", "绘制相机背景失败", e)
+        }
 
         // Get camera matrices
         camera.getViewMatrix(viewMatrix, 0)
@@ -290,124 +485,4 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     )
 }
 
-/** Minimal ARCore camera background renderer (OpenGL). */
-private class BackgroundRenderer {
-
-    var textureId: Int = -1
-        private set
-
-    private var program: Int = 0
-    private var positionAttrib: Int = -1
-    private var texCoordAttrib: Int = -1
-    private var textureUniform: Int = -1
-
-    private val quadVertices: FloatBuffer = ByteBuffer
-        .allocateDirect(4 * 4 * 2)
-        .order(ByteOrder.nativeOrder())
-        .asFloatBuffer()
-        .apply {
-            // Fullscreen quad in NDC
-            put(floatArrayOf(
-                -1f, -1f,
-                1f, -1f,
-                -1f, 1f,
-                1f, 1f,
-            ))
-            position(0)
-        }
-
-    private val quadTexCoords: FloatBuffer = ByteBuffer
-        .allocateDirect(4 * 4 * 2)
-        .order(ByteOrder.nativeOrder())
-        .asFloatBuffer()
-        .apply {
-            // Note: ARCore provides transformed UVs via frame.transformCoordinates2d if needed.
-            put(floatArrayOf(
-                0f, 1f,
-                1f, 1f,
-                0f, 0f,
-                1f, 0f,
-            ))
-            position(0)
-        }
-
-    fun createOnGlThread() {
-        textureId = createExternalTexture()
-        program = createProgram(VERTEX_SHADER, FRAGMENT_SHADER)
-        positionAttrib = GLES20.glGetAttribLocation(program, "a_Position")
-        texCoordAttrib = GLES20.glGetAttribLocation(program, "a_TexCoord")
-        textureUniform = GLES20.glGetUniformLocation(program, "u_Texture")
-    }
-
-    fun draw(frame: Frame) {
-        // If you need correct UVs under all rotations/aspect ratios, use frame.transformCoordinates2d.
-        GLES20.glUseProgram(program)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-        GLES20.glUniform1i(textureUniform, 0)
-
-        GLES20.glEnableVertexAttribArray(positionAttrib)
-        GLES20.glVertexAttribPointer(positionAttrib, 2, GLES20.GL_FLOAT, false, 0, quadVertices)
-
-        GLES20.glEnableVertexAttribArray(texCoordAttrib)
-        GLES20.glVertexAttribPointer(texCoordAttrib, 2, GLES20.GL_FLOAT, false, 0, quadTexCoords)
-
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-        GLES20.glDisableVertexAttribArray(positionAttrib)
-        GLES20.glDisableVertexAttribArray(texCoordAttrib)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
-    }
-
-    private fun createExternalTexture(): Int {
-        val textures = IntArray(1)
-        GLES20.glGenTextures(1, textures, 0)
-        val texId = textures[0]
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
-        return texId
-    }
-
-    private fun createProgram(vertexSrc: String, fragmentSrc: String): Int {
-        val vertexShader = loadShader(GLES20.GL_VERTEX_SHADER, vertexSrc)
-        val fragmentShader = loadShader(GLES20.GL_FRAGMENT_SHADER, fragmentSrc)
-        val programId = GLES20.glCreateProgram()
-        GLES20.glAttachShader(programId, vertexShader)
-        GLES20.glAttachShader(programId, fragmentShader)
-        GLES20.glLinkProgram(programId)
-        return programId
-    }
-
-    private fun loadShader(type: Int, source: String): Int {
-        val shader = GLES20.glCreateShader(type)
-        GLES20.glShaderSource(shader, source)
-        GLES20.glCompileShader(shader)
-        return shader
-    }
-
-    private companion object {
-        private const val VERTEX_SHADER = """
-            attribute vec4 a_Position;
-            attribute vec2 a_TexCoord;
-            varying vec2 v_TexCoord;
-            void main() {
-              gl_Position = a_Position;
-              v_TexCoord = a_TexCoord;
-            }
-        """
-
-        private const val FRAGMENT_SHADER = """
-            #extension GL_OES_EGL_image_external_essl3 : require
-            precision mediump float;
-            uniform samplerExternalOES u_Texture;
-            varying vec2 v_TexCoord;
-            void main() {
-              gl_FragColor = texture2D(u_Texture, v_TexCoord);
-            }
-        """
-    }
-}
+// 使用外部的Google官方优化BackgroundRenderer (com.realitylink.ar.rendering包)

@@ -408,6 +408,42 @@ A: 正常现象，C++ 库尚未编译，不影响 UI 测试
 **Q: AR 功能测试**  
 A: **必须使用支持 ARCore 的真机**，模拟器不支持
 
+**Q: AR 相机黑屏问题**  
+A: 如果真机上启动 AR 出现黑屏，按以下步骤排查：
+
+1. **检查相机权限**：
+   - 首次启动会弹出权限请求，必须点击"允许"
+   - 如果拒绝了，去 设置 → 应用 → RealityLink → 权限 → 启用相机
+
+2. **检查 ARCore 安装**：
+   - 从 Google Play 安装 [Google Play Services for AR](https://play.google.com/store/apps/details?id=com.google.ar.core)
+   - 或访问 https://developers.google.com/ar/develop/downloads
+   - 需要版本 1.31.0+
+
+3. **查看错误日志**：
+   - Android Studio → Logcat → 搜索 "ARCore" 或 "ARViewActivity"
+   - 常见错误：
+     - `UnavailableDeviceNotCompatibleException` → 设备不支持 ARCore
+     - `SecurityException` → 相机权限未授予
+     - `Session 初始化失败` → ARCore 服务异常
+
+4. **验证设备支持**：
+   - 访问 https://developers.google.com/ar/devices
+   - 确认你的手机型号在列表中
+   - 部分国产机需要安装完整 Google 服务框架
+
+5. **重启 ARCore 服务**（如果已安装）：
+   ```
+   设置 → 应用 → Google Play Services for AR → 强行停止 → 清除缓存 → 重新打开 APP
+   ```
+
+6. **临时调试方案**：
+   - 打开 [ARViewActivity.kt](android/app/src/main/java/com/realitylink/ar/ARViewActivity.kt#L75)
+   - 在 `onResume()` 的第 75 行附近查看 overlay 提示信息
+   - 代码会显示具体的失败原因
+
+📖 **完整故障排查指南**：[docs/ar_troubleshooting.md](docs/ar_troubleshooting.md)
+
 ---
 
 #### 11. 下一步开发

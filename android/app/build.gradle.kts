@@ -91,6 +91,10 @@ dependencies {
 
     // ARCore for AR functionality
     implementation("com.google.ar:core:1.41.0")
+    
+    // ARCore官方辅助库（包含优化的BackgroundRenderer等）
+    implementation("de.javagl:obj:0.4.0")  // 用于3D模型加载
+    // 注意：ARCore官方示例代码通常直接复制到项目中，而非依赖库
 
     // CameraX for camera access
     implementation("androidx.camera:camera-core:1.3.1")

@@ -30,7 +30,24 @@ class ARViewActivity : ComponentActivity() {
         val root = FrameLayout(this)
         setContentView(root)
 
-        arView = ARGaussianView(this)
+        arView = ARGaussianView(this).apply {
+            // 设置追踪状态监听器
+            setTrackingStateListener { trackingState ->
+                runOnUiThread {
+                    when (trackingState) {
+                        "TRACKING" -> hideOverlay()
+                        "PAUSED" -> showOverlay(
+                            "🔄 正在初始化 AR 追踪...\n\n" +
+                            "💡 提示：\n" +
+                            "• 缓慢左右移动手机\n" +
+                            "• 确保光线充足\n" +
+                            "• 对准有纹理的表面（不要对着白墙）"
+                        )
+                        "STOPPED" -> showOverlay("AR 追踪已停止")
+                    }
+                }
+            }
+        }
         root.addView(
             arView,
             FrameLayout.LayoutParams(
@@ -42,16 +59,17 @@ class ARViewActivity : ComponentActivity() {
         overlayText = TextView(this).apply {
             visibility = View.GONE
             setPadding(24, 24, 24, 24)
-            setBackgroundColor(0x99000000.toInt())
+            setBackgroundColor(0xDD000000.toInt())  // 更不透明
             setTextColor(0xFFFFFFFF.toInt())
-            textSize = 14f
+            textSize = 16f
+            gravity = Gravity.CENTER
         }
         root.addView(
             overlayText,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP,
+                Gravity.CENTER,  // 改为居中显示
             ),
         )
 
@@ -105,20 +123,29 @@ class ARViewActivity : ComponentActivity() {
 
         try {
             arView?.setupARSession(this)
-        } catch (_: UnavailableArcoreNotInstalledException) {
-            showOverlay("ARCore 未安装。")
+        } catch (e: UnavailableArcoreNotInstalledException) {
+            showOverlay("ARCore 未安装。\n请从 Google Play 安装 'Google Play Services for AR'")
+            android.util.Log.e("ARViewActivity", "ARCore not installed", e)
             return
-        } catch (_: UnavailableApkTooOldException) {
-            showOverlay("ARCore 版本过旧，需要更新。")
+        } catch (e: UnavailableApkTooOldException) {
+            showOverlay("ARCore 版本过旧，需要更新。\n请更新 Google Play Services for AR")
+            android.util.Log.e("ARViewActivity", "ARCore too old", e)
             return
-        } catch (_: UnavailableSdkTooOldException) {
+        } catch (e: UnavailableSdkTooOldException) {
             showOverlay("当前 APK 依赖的 ARCore SDK 版本过新/不兼容。")
+            android.util.Log.e("ARViewActivity", "SDK incompatible", e)
             return
-        } catch (_: UnavailableDeviceNotCompatibleException) {
-            showOverlay("设备不兼容 ARCore。")
+        } catch (e: UnavailableDeviceNotCompatibleException) {
+            showOverlay("设备不兼容 ARCore。\n请访问 developers.google.com/ar/devices 查看兼容设备列表")
+            android.util.Log.e("ARViewActivity", "Device not compatible", e)
             return
-        } catch (_: SecurityException) {
-            showOverlay("缺少相机权限，无法进入 AR。")
+        } catch (e: SecurityException) {
+            showOverlay("缺少相机权限，无法进入 AR。\n请在设置中授予相机权限")
+            android.util.Log.e("ARViewActivity", "Camera permission denied", e)
+            return
+        } catch (e: Exception) {
+            showOverlay("AR 初始化失败：${e.message}\n请查看 Logcat 了解详情")
+            android.util.Log.e("ARViewActivity", "AR setup failed", e)
             return
         }
 
