@@ -13,6 +13,11 @@ from pydantic import BaseModel, ConfigDict
 from typing import Optional
 from loguru import logger
 import io
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from app.config import settings
 
 router = APIRouter()
 
@@ -56,7 +61,6 @@ async def remove_background(
     技术: BiRefNet
     性能: ~100ms on GPU
     """
-    import time
     from app.services.background_removal import get_background_removal_service
 
     logger.info(f"Removing background from: {image.filename}")
@@ -82,6 +86,9 @@ async def remove_background(
 async def generate_multiview(
     image: UploadFile = File(..., description="去背后的商品图片"),
     num_views: int = 6,
+    guidance_scale: float = settings.zero123_guidance_scale,
+    num_inference_steps: int = settings.zero123_num_inference_steps,
+    prompt: str = settings.zero123_prompt,
 ):
     """
     Phase 2.2: 多视角幻觉生成 (Zero123++)
@@ -93,27 +100,53 @@ async def generate_multiview(
     输出: 6张正交视角图 (前/后/左/右/上/下)
     性能: ~2s on A100
     """
-    logger.info(f"Generating {num_views} views for: {image.filename}")
+    from app.services.multiview_generation import get_multiview_service
 
+    logger.info(f"Generating {num_views} views for: {image.filename}")
+    start_time = time.time()
     image_bytes = await image.read()
 
-    # TODO: Implement multiview generation with Zero123++
-    # from app.services.multiview_generation import MultiviewService
-    # service = MultiviewService()
-    # views = await service.generate_views(image_bytes, num_views)
+    task_id = f"mv_{uuid4().hex[:12]}"
+    output_root = Path(settings.model_base_path) / "outputs" / task_id
+    output_root.mkdir(parents=True, exist_ok=True)
 
+    service = get_multiview_service()
+    views = await service.generate_views(
+        image_bytes,
+        num_views=num_views,
+        guidance_scale=guidance_scale,
+        num_inference_steps=num_inference_steps,
+        prompt=prompt,
+    )
+
+    view_entries = []
+    for idx, view_bytes in enumerate(views):
+        view_path = output_root / f"view_{idx:02d}.png"
+        view_path.write_bytes(view_bytes)
+        view_entries.append(
+            {
+                "index": idx,
+                "url": f"/api/v1/reconstruction/view/{task_id}/{idx}",
+            }
+        )
+
+    processing_time = int((time.time() - start_time) * 1000)
     return {
+        "task_id": task_id,
         "status": "success",
-        "num_views": num_views,
-        "views": [
-            {"view": "front", "url": "/api/v1/reconstruction/view/front.png"},
-            {"view": "back", "url": "/api/v1/reconstruction/view/back.png"},
-            {"view": "left", "url": "/api/v1/reconstruction/view/left.png"},
-            {"view": "right", "url": "/api/v1/reconstruction/view/right.png"},
-            {"view": "top", "url": "/api/v1/reconstruction/view/top.png"},
-            {"view": "bottom", "url": "/api/v1/reconstruction/view/bottom.png"},
-        ],
+        "num_views": len(views),
+        "processing_time_ms": processing_time,
+        "views": view_entries,
     }
+
+
+@router.get("/view/{task_id}/{index}")
+async def get_multiview_image(task_id: str, index: int):
+    """获取多视角生成的单张图片"""
+    view_path = Path(settings.model_base_path) / "outputs" / task_id / f"view_{index:02d}.png"
+    if not view_path.exists():
+        raise HTTPException(status_code=404, detail="View not found")
+    return FileResponse(str(view_path), media_type="image/png")
 
 
 @router.post("/generate-3dgs", response_model=ReconstructionResponse)
@@ -132,21 +165,24 @@ async def generate_3dgs(
     性能: ~5s on A100
     优势: 金属光泽、玻璃通透感、布艺毛绒感表现优异
     """
+    from app.services.gaussian_generation import get_gaussian_service
+
     logger.info(f"Generating 3DGS for: {image.filename}")
+    start_time = time.time()
 
     image_bytes = await image.read()
+    task_id = f"gs_{uuid4().hex[:12]}"
 
-    # TODO: Implement 3DGS generation with LGM
-    # from app.services.gaussian_generation import GaussianService
-    # service = GaussianService()
-    # ply_data = await service.generate_gaussians(image_bytes)
+    service = get_gaussian_service()
+    await service.generate_from_single_image(image_bytes, task_id=task_id)
 
+    processing_time = int((time.time() - start_time) * 1000)
     return ReconstructionResponse(
-        task_id="task_3dgs_001",
-        status="processing",
-        model_url=None,
+        task_id=task_id,
+        status="completed",
+        model_url=f"/api/v1/reconstruction/download/{task_id}?format=ply",
         preview_url=None,
-        processing_time_ms=None,
+        processing_time_ms=processing_time,
     )
 
 
@@ -162,20 +198,41 @@ async def full_pipeline(
     总耗时: ~8s (云端GPU)
     输出: 可直接用于AR渲染的.ply文件
     """
+    from app.services.background_removal import get_background_removal_service
+    from app.services.multiview_generation import get_multiview_service
+    from app.services.gaussian_generation import get_gaussian_service
+
     logger.info(f"Starting full reconstruction pipeline for: {image.filename}")
+    start_time = time.time()
 
     image_bytes = await image.read()
+    task_id = f"pipe_{uuid4().hex[:12]}"
 
-    # TODO: Implement full pipeline
-    # 1. Background removal (RMBG-2.0)
-    # 2. Multi-view generation (Zero123++)
-    # 3. Gaussian generation (LGM)
+    # 1) Background removal
+    bg_service = get_background_removal_service()
+    rgba_bytes = await bg_service.remove_background(image_bytes)
 
+    # 2) Multi-view generation (optional for now, but we still run it to form a real chain)
+    mv_service = get_multiview_service()
+    mv_images = await mv_service.generate_views(rgba_bytes, num_views=6)
+
+    # Save multiview images for debugging/inspection
+    mv_dir = Path(settings.model_base_path) / "outputs" / task_id / "multiview"
+    mv_dir.mkdir(parents=True, exist_ok=True)
+    for idx, b in enumerate(mv_images):
+        (mv_dir / f"view_{idx:02d}.png").write_bytes(b)
+
+    # 3) Gaussian generation (LGM-main currently accepts single image path; use first view)
+    gs_service = get_gaussian_service()
+    await gs_service.generate_gaussians(mv_images, output_format="ply", task_id=task_id)
+
+    processing_time = int((time.time() - start_time) * 1000)
     return ReconstructionResponse(
-        task_id="task_pipeline_001",
-        status="queued",
-        model_url=None,
+        task_id=task_id,
+        status="completed",
+        model_url=f"/api/v1/reconstruction/download/{task_id}?format=ply",
         preview_url=None,
+        processing_time_ms=processing_time,
     )
 
 
@@ -204,8 +261,21 @@ async def download_model(task_id: str, format: str = "ply"):
     """
     logger.info(f"Downloading model for task: {task_id}, format: {format}")
 
-    # TODO: Implement model download
-    # model_path = f"./outputs/{task_id}.{format}"
-    # return FileResponse(model_path, filename=f"model.{format}")
+    output_path = Path(settings.model_base_path) / "outputs" / task_id / f"{task_id}.{format}"
+    if not output_path.exists():
+        # backwards compatibility: old save path might be outputs/{task_id}.ply
+        alt_path = Path(settings.model_base_path) / "outputs" / f"{task_id}.{format}"
+        if alt_path.exists():
+            output_path = alt_path
+        else:
+            raise HTTPException(status_code=404, detail="Model not found")
 
-    raise HTTPException(status_code=404, detail="Model not found")
+    media_type = "application/octet-stream"
+    if format.lower() == "ply":
+        media_type = "application/octet-stream"
+
+    return FileResponse(
+        str(output_path),
+        media_type=media_type,
+        filename=f"model_{task_id}.{format}",
+    )

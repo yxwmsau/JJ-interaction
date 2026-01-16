@@ -1,18 +1,22 @@
-"""
-Gaussian Generation Service (LGM)
-3D高斯模型生成服务
+"""Gaussian Generation Service (LGM)
 
-技术: LGM (Large Multi-View Gaussian Model)
-功能: 多视角图像 -> 3D Gaussian Splatting模型
-输出: .ply格式 (位置/协方差/颜色/不透明度)
+当前实现策略（Windows 优先跑通）：
+- server 进程不直接 import/加载 LGM 的重依赖
+- 通过子进程调用 models/lgm/LGM-main/infer.py 生成真实 .ply
+
+注意：LGM-main 默认内部生成 4 视角（ImageDream/MVDream），其输入接口目前是单图路径。
+因此 generate_gaussians(multiview_images) 现阶段会退化为选取第一张视角图作为输入。
 """
+
+from __future__ import annotations
+
 from typing import Optional, List
-from PIL import Image
+from pathlib import Path
+import asyncio
 import io
 import os
-import tempfile
-import torch
-import numpy as np
+import sys
+from PIL import Image
 from loguru import logger
 
 from app.config import settings
@@ -22,39 +26,169 @@ class GaussianGenerationService:
     """LGM 3D高斯生成服务"""
 
     def __init__(self):
-        self.model = None
         self.device = settings.device
         self._loaded = False
-        self.output_dir = os.path.join(settings.model_base_path, "outputs")
-        os.makedirs(self.output_dir, exist_ok=True)
+        self.output_dir = str(Path(settings.model_base_path) / "outputs")
+        Path(self.output_dir).mkdir(parents=True, exist_ok=True)
 
     def load_model(self):
-        """加载LGM模型"""
+        """标记可用（实际推理由子进程完成）"""
         if self._loaded:
             return
 
-        logger.info(f"Loading LGM model: {settings.lgm_model}")
+        lgm_root = Path(settings.lgm_root)
+        infer_py = lgm_root / "infer.py"
+        ckpt = Path(settings.lgm_checkpoint)
 
-        try:
-            # LGM requires specific model loading
-            # This is a placeholder - actual implementation depends on LGM repo structure
-            # from lgm import LGM
-            # self.model = LGM.from_pretrained(settings.lgm_model)
-            # self.model.to(self.device)
-            # self.model.eval()
+        if not infer_py.exists():
+            raise FileNotFoundError(f"LGM infer.py not found: {infer_py}")
+        if not ckpt.exists():
+            raise FileNotFoundError(f"LGM checkpoint not found: {ckpt}")
 
-            self._loaded = True
-            logger.info("LGM model loaded successfully")
+        self._loaded = True
+        logger.info(f"LGM subprocess backend ready: {infer_py}")
 
-        except Exception as e:
-            logger.error(f"Failed to load LGM model: {e}")
-            raise
+    def _resolve_python(self) -> str:
+        if settings.lgm_python:
+            return str(Path(settings.lgm_python))
+
+        # Auto-detect the known local prefix env used to run LGM on Windows
+        candidate = Path(settings.lgm_root) / ".conda" / "lgm" / "python.exe"
+        if candidate.exists():
+            return str(candidate)
+
+        return sys.executable
+
+    def _output_root_for_task(self, task_id: str) -> Path:
+        root = Path(self.output_dir) / task_id
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    async def _run_lgm_infer_single_image(self, image_bytes: bytes, task_id: str) -> Path:
+        """调用 LGM-main/infer.py 生成 ply，返回 ply 路径。"""
+        lgm_root = Path(settings.lgm_root)
+        python_exe = self._resolve_python()
+        workspace = self._output_root_for_task(task_id)
+
+        # 规范化输入为 PNG，并用 task_id 保证输出文件名可预测
+        input_path = workspace / f"{task_id}.png"
+        Image.open(io.BytesIO(image_bytes)).save(input_path, format="PNG")
+
+        cmd = [
+            python_exe,
+            "infer.py",
+            "big",
+            "--resume",
+            str(Path(settings.lgm_checkpoint)),
+            "--workspace",
+            str(workspace),
+            "--test_path",
+            str(input_path),
+            "--fancy_video",
+            "False",
+        ]
+
+        logger.info(f"Running LGM infer (subprocess): cwd={lgm_root}")
+        logger.debug("Command: " + " ".join(cmd))
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=str(lgm_root),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ},
+        )
+
+        stdout, _ = await proc.communicate()
+        if stdout:
+            logger.info(stdout.decode(errors="ignore")[-8000:])
+
+        if proc.returncode != 0:
+            raise RuntimeError(f"LGM infer failed with code {proc.returncode}")
+
+        ply_path = workspace / f"{task_id}.ply"
+        if not ply_path.exists():
+            # infer.py uses input basename as output name; our basename is task_id
+            raise FileNotFoundError(f"LGM output PLY not found: {ply_path}")
+
+        return ply_path
+
+    async def _run_lgm_infer_from_views(
+        self,
+        multiview_images: List[bytes],
+        task_id: str,
+        view_indices: Optional[List[int]] = None,
+        fancy_video: bool = False,
+    ) -> Path:
+        """调用 LGM-main/infer_from_views.py 从外部多视角图生成 ply。"""
+        lgm_root = Path(settings.lgm_root)
+        python_exe = self._resolve_python()
+        workspace = self._output_root_for_task(task_id)
+
+        views_dir = workspace / "multiview"
+        views_dir.mkdir(parents=True, exist_ok=True)
+        for idx, view_bytes in enumerate(multiview_images):
+            (views_dir / f"view_{idx:02d}.png").write_bytes(view_bytes)
+
+        indices = view_indices or [0, 1, 2, 3]
+        indices_arg = ",".join(str(i) for i in indices)
+
+        cmd = [
+            python_exe,
+            "infer_from_views.py",
+            "big",
+            "--resume",
+            str(Path(settings.lgm_checkpoint)),
+            "--workspace",
+            str(workspace),
+            "--views_dir",
+            str(views_dir),
+            "--view_indices",
+            indices_arg,
+            "--output_name",
+            task_id,
+        ]
+        if fancy_video:
+            cmd.append("--fancy_video")
+
+        logger.info(f"Running LGM infer_from_views (subprocess): cwd={lgm_root}")
+        logger.debug("Command: " + " ".join(cmd))
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=str(lgm_root),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ},
+        )
+        stdout, _ = await proc.communicate()
+        if stdout:
+            logger.info(stdout.decode(errors="ignore")[-8000:])
+        if proc.returncode != 0:
+            raise RuntimeError(f"LGM infer_from_views failed with code {proc.returncode}")
+
+        ply_path = workspace / f"{task_id}.ply"
+        if not ply_path.exists():
+            raise FileNotFoundError(f"LGM output PLY not found: {ply_path}")
+        return ply_path
+
+    @staticmethod
+    def _parse_view_indices(value: str) -> List[int]:
+        raw = (value or "").strip()
+        if not raw:
+            return [0, 1, 2, 3]
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        indices = [int(p) for p in parts]
+        if len(indices) != 4:
+            raise ValueError(f"lgm_view_indices must contain 4 ints, got: {value}")
+        return indices
 
     async def generate_gaussians(
         self,
         multiview_images: List[bytes],
         num_points: int = 100000,
         output_format: str = "ply",
+        task_id: Optional[str] = None,
     ) -> bytes:
         """
         从多视角图像生成3D高斯模型
@@ -70,21 +204,22 @@ class GaussianGenerationService:
         if not self._loaded:
             self.load_model()
 
-        # Load images
-        images = []
-        for img_bytes in multiview_images:
-            img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-            images.append(img)
+        if output_format.lower() != "ply":
+            raise ValueError(f"Unsupported output_format: {output_format}")
+        if not multiview_images:
+            raise ValueError("multiview_images is empty")
 
-        logger.info(f"Generating 3DGS from {len(images)} views, {num_points} points")
+        effective_task_id = task_id or f"3dgs_{os.urandom(6).hex()}"
 
-        # TODO: Implement actual LGM inference
-        # with torch.no_grad():
-        #     gaussians = self.model(images)
-
-        # For now, return placeholder PLY data
-        ply_data = self._create_placeholder_ply(num_points)
-
+        # LGM 期望 4 视角输入；Zero123++ 默认生成 6 张，这里默认取前 4 张。
+        indices = self._parse_view_indices(getattr(settings, "lgm_view_indices", "0,1,2,3"))
+        ply_path = await self._run_lgm_infer_from_views(
+            multiview_images,
+            task_id=effective_task_id,
+            view_indices=indices,
+            fancy_video=False,
+        )
+        ply_data = ply_path.read_bytes()
         logger.info(f"Generated 3DGS model: {len(ply_data)} bytes")
         return ply_data
 
@@ -92,6 +227,7 @@ class GaussianGenerationService:
         self,
         image_bytes: bytes,
         num_points: int = 100000,
+        task_id: Optional[str] = None,
     ) -> bytes:
         """
         从单张图像直接生成3D高斯模型
@@ -101,69 +237,21 @@ class GaussianGenerationService:
         if not self._loaded:
             self.load_model()
 
-        # Load image
-        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-
-        logger.info("Generating 3DGS from single image (full pipeline)")
-
-        # TODO: Implement full pipeline
-        # 1. Generate multiview images using Zero123++
-        # 2. Generate gaussians using LGM
-
-        ply_data = self._create_placeholder_ply(num_points)
-        return ply_data
-
-    def _create_placeholder_ply(self, num_points: int) -> bytes:
-        """创建占位PLY文件"""
-        # PLY header for Gaussian Splatting
-        header = f"""ply
-format binary_little_endian 1.0
-element vertex {num_points}
-property float x
-property float y
-property float z
-property float nx
-property float ny
-property float nz
-property float f_dc_0
-property float f_dc_1
-property float f_dc_2
-property float opacity
-property float scale_0
-property float scale_1
-property float scale_2
-property float rot_0
-property float rot_1
-property float rot_2
-property float rot_3
-end_header
-"""
-        # Create random gaussian data for placeholder
-        np.random.seed(42)
-        data = np.random.randn(num_points, 17).astype(np.float32)
-
-        # Combine header and data
-        buffer = io.BytesIO()
-        buffer.write(header.encode('ascii'))
-        buffer.write(data.tobytes())
-
-        return buffer.getvalue()
+        effective_task_id = task_id or f"3dgs_{os.urandom(6).hex()}"
+        ply_path = await self._run_lgm_infer_single_image(image_bytes, task_id=effective_task_id)
+        return ply_path.read_bytes()
 
     def save_ply(self, ply_data: bytes, task_id: str) -> str:
         """保存PLY文件到磁盘"""
-        output_path = os.path.join(self.output_dir, f"{task_id}.ply")
-        with open(output_path, 'wb') as f:
-            f.write(ply_data)
+        output_path = self._output_root_for_task(task_id) / f"{task_id}.ply"
+        output_path.write_bytes(ply_data)
         logger.info(f"Saved PLY to: {output_path}")
-        return output_path
+        return str(output_path)
 
     def unload_model(self):
         """卸载模型释放显存"""
-        if self.model is not None:
-            del self.model
-            torch.cuda.empty_cache()
-            self._loaded = False
-            logger.info("LGM model unloaded")
+        self._loaded = False
+        logger.info("LGM subprocess backend unloaded")
 
 
 # Singleton instance

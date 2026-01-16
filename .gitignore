@@ -66,6 +66,9 @@ obj/
 *~
 .DS_Store
 
+# ==================== Local Cache ====================
+.cache/
+
 # ==================== Environment ====================
 .env
 .env.local
@@ -76,6 +79,9 @@ obj/
 logs/
 *.log
 
+# ==================== Runtime ====================
+*.pid
+
 # ==================== Testing ====================
 .pytest_cache/
 .coverage
@@ -83,5 +89,11 @@ htmlcov/
 
 # ==================== Outputs ====================
 outputs/
+my_outputs/
+my_test/
 temp/
 tmp/
+
+# ==================== Local Python/Conda Environment ====================
+# Workspace-local conda env (should never be committed)
+realitylink/

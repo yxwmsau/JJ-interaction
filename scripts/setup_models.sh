@@ -44,14 +44,14 @@ echo ""
 echo "[1/6] 下载背景移除模型..."
 
 echo "  下载 RMBG-2.0..."
-huggingface-cli download briaai/RMBG-2.0 \
+/e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download briaai/RMBG-2.0 \
     --local-dir $MODEL_DIR/rmbg-2.0 \
-    --local-dir-use-symlinks False
+    
 
 echo "  下载 BiRefNet (高分辨率备选)..."
-huggingface-cli download ZhengPeng7/BiRefNet \
+/e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download ZhengPeng7/BiRefNet \
     --local-dir $MODEL_DIR/birefnet \
-    --local-dir-use-symlinks False || echo "BiRefNet下载失败，跳过"
+     || echo "BiRefNet下载失败，跳过"
 
 # ==================== 2. 3D重构模型 ====================
 echo "[2/6] 下载3D重构模型..."
@@ -63,9 +63,9 @@ if [ "$USE_NEW_STACK" = true ]; then
     echo "placeholder" > $MODEL_DIR/sharp/.placeholder
 else
     echo "  下载 Zero123++ v1.2..."
-    huggingface-cli download sudo-ai/zero123plus-v1.2 \
+    /e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download sudo-ai/zero123plus-v1.2 \
         --local-dir $MODEL_DIR/zero123plus-v1.2 \
-        --local-dir-use-symlinks False
+        
 
     echo "  下载 LGM..."
     echo "  LGM需要从GitHub release下载:"
@@ -79,17 +79,17 @@ echo "[3/6] 下载VLM模型..."
 if [ "$USE_NEW_STACK" = true ]; then
     echo "  下载 FastVLM (Apple CVPR 2025)..."
     # FastVLM可能需要从Apple ML Research获取
-    # huggingface-cli download apple/FastVLM-1.5B \
+    # /e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download apple/FastVLM-1.5B \
     #     --local-dir $MODEL_DIR/fastvlm-1.5b \
-    #     --local-dir-use-symlinks False
+    #     
     echo "  FastVLM GitHub: https://github.com/apple/ml-fastvlm"
     mkdir -p $MODEL_DIR/fastvlm
 fi
 
 echo "  下载 MiniCPM-V 2.6 (备选/端侧)..."
-huggingface-cli download openbmb/MiniCPM-V-2_6 \
+/e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download openbmb/MiniCPM-V-2_6 \
     --local-dir $MODEL_DIR/minicpm-v-2.6 \
-    --local-dir-use-symlinks False
+    
 
 # ==================== 4. 深度估计模型 ====================
 echo "[4/6] 下载深度估计模型..."
@@ -97,34 +97,34 @@ echo "[4/6] 下载深度估计模型..."
 if [ "$USE_NEW_STACK" = true ]; then
     echo "  下载 Depth Anything 3..."
     # DA3可能需要从官方渠道获取
-    # huggingface-cli download depth-anything/Depth-Anything-V3 \
+    # /e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download depth-anything/Depth-Anything-V3 \
     #     --local-dir $MODEL_DIR/depth-anything-v3 \
-    #     --local-dir-use-symlinks False
+    #     
     echo "  DA3项目: https://depth-anything-3.github.io/"
     mkdir -p $MODEL_DIR/depth-anything-v3
 fi
 
 echo "  下载 Depth Anything V2 Small (备选)..."
-huggingface-cli download depth-anything/Depth-Anything-V2-Small \
+/e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download depth-anything/Depth-Anything-V2-Small \
     --local-dir $MODEL_DIR/depth-anything-v2-small \
-    --local-dir-use-symlinks False
+    
 
 # ==================== 5. GUI Agent模型 ====================
 echo "[5/6] 下载GUI Agent模型..."
 
 if [ "$USE_NEW_STACK" = true ]; then
     echo "  下载 GUI-Owl-7B (Mobile-Agent-v3)..."
-    # huggingface-cli download X-PLUG/GUI-Owl-7B \
+    # /e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download X-PLUG/GUI-Owl-7B \
     #     --local-dir $MODEL_DIR/gui-owl-7b \
-    #     --local-dir-use-symlinks False
+    #     
     echo "  Mobile-Agent-v3 GitHub: https://github.com/X-PLUG/MobileAgent"
     mkdir -p $MODEL_DIR/gui-owl
 fi
 
 echo "  下载 AutoGLM-Phone-9B (备选)..."
-huggingface-cli download zai-org/AutoGLM-Phone-9B \
+/e/ruanchaung/RealityLink/realitylink/Scripts/hf.exe download zai-org/AutoGLM-Phone-9B \
     --local-dir $MODEL_DIR/autoglm-phone-9b \
-    --local-dir-use-symlinks False || echo "AutoGLM下载失败，跳过"
+     || echo "AutoGLM下载失败，跳过"
 
 # ==================== 6. 导出ONNX (Android端) ====================
 echo "[6/6] 导出ONNX模型 (Android端)..."
