@@ -18,10 +18,18 @@ opencv-python==4.9.0.80
 numpy==1.26.4
 
 # 3D Reconstruction - RMBG (Background Removal)
+# BiRefNet dynamic modeling deps
+timm
+kornia
+einops
+
 # huggingface_hub for model downloads
+# NOTE: diffusers==0.27.0 expects cached_download; pin hub to a compatible version.
+huggingface_hub==0.20.3
 
 # 3D Reconstruction - Zero123++ (Multi-view Generation)
-diffusers==0.27.0
+# NOTE: models/zero123plus-v1.2/model_index.json expects _diffusers_version 0.24.0.
+diffusers==0.24.0
 
 # 3D Reconstruction - LGM (Gaussian Generation)
 plyfile==1.0.3
@@ -44,5 +52,5 @@ aiofiles==23.2.1
 loguru==0.7.2
 
 # Testing
-pytest==8.0.0
+pytest==7.4.4
 pytest-asyncio==0.23.4

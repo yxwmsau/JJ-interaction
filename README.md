@@ -54,13 +54,42 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 
 | 模块 | 文件 | 现状 | 原因 |
 |------|------|------|------|
-| **多视角生成** | `multiview_generation.py` | 框架写好，未测试 | Zero123++需要CUDA，Mac MPS不支持 |
-| **3DGS生成** | `gaussian_generation.py` | **返回随机数据** | LGM没有标准API，见下文详解 |
+| **多视角生成** | `multiview_generation.py` | （旧描述已过期） | 已在 Windows CUDA 环境串联跑通 |
+| **3DGS生成** | `gaussian_generation.py` | （旧描述已过期） | 已通过子进程调用 LGM-main 生成真实 PLY |
 | **视觉定位** | `agent_service.py` | **返回固定坐标** | GLM-4V grounding未集成，见下文详解 |
 | **商品检索** | `retrieval.py` | Mock数据 | 需要对接电商API |
 | **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |  
 
 ###### https://github.com/endlessbh/AR_test
+---
+
+## 重要：运行环境（本机测试 vs 云端部署）
+
+当前这套集成支持两种运行方式：
+
+- **本机测试（可选双环境）**：用于快速验证功能可行、避免依赖版本互相干扰
+   - RealityLink server 环境：FastAPI + BiRefNet + Zero123++（diffusers/transformers/torch 等），建议用仓库自带的前缀环境：`realitylink/`
+   - LGM 专用环境：只负责 LGM 推理（包含 CUDA 扩展 / xformers / 特定版本组合），建议用：`models/lgm/LGM-main/.conda/lgm`
+   - server 侧会用 **子进程** 调用 LGM（不会把 LGM 的重依赖 import 到 server 进程里）
+
+- **云端部署（单环境统一部署）**：三个模型统一安装在同一个运行环境中
+   - 不设置 `LGM_PYTHON`（或设置为空），server 会直接用自身解释器运行 LGM 子进程
+   - 需要确保该环境已安装 LGM 所需依赖（含 CUDA 扩展）且 `models/lgm/LGM-main` 可用
+
+配置方法（示例：本机双环境）：
+- 复制 `server/.env.example` 为 `server/.env`
+- 在 `server/.env` 里设置：
+   - `LGM_PYTHON=E:\ruanchaung\RealityLink\models\lgm\LGM-main\.conda\lgm\python.exe`
+   - `LGM_VIEW_INDICES=0,1,2,3`
+
+启动方法（PowerShell）：
+```powershell
+conda activate E:\ruanchaung\RealityLink\realitylink
+cd E:\ruanchaung\RealityLink\server
+python -m pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
 ---
 
 ## 未完成模块详解

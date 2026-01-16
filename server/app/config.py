@@ -12,8 +12,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 from functools import lru_cache
 from typing import Optional, Literal
-import os
 from pathlib import Path
+import os
 
 
 def _repo_root() -> Path:
@@ -71,7 +71,36 @@ class Settings(BaseSettings):
 
     # LGM (已下载)
     zero123_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "zero123plus-v1.2"))
+
+    # Zero123++ generation defaults (quality/perf trade-offs)
+    # - steps: higher => better details, slower
+    # - guidance_scale: higher => more faithful/consistent views, can oversharpen
+    # - prompt: a light positive prompt helps the text encoder path in many SD-based pipelines
+    zero123_num_inference_steps: int = 40
+    zero123_guidance_scale: float = 4.0
+    zero123_prompt: str = "high quality product photo"
+    # Preprocess: crop using alpha bbox (for RMBG/BiRefNet outputs) and pad to square
+    zero123_alpha_crop: bool = True
+    zero123_alpha_threshold: int = 8
+    zero123_crop_padding_ratio: float = 0.15
+    # Final per-view size saved to disk / fed to LGM
+    zero123_view_size: int = 256
+
     lgm_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "lgm"))
+
+    # LGM-main 相关（用于在 server 侧调用 LGM 推理）
+    lgm_root: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "lgm" / "LGM-main"))
+    # LGM checkpoint（默认用我们跑通的 fp16_fixrot）
+    lgm_checkpoint: str = Field(
+        default_factory=lambda: str(
+            _DEFAULT_MODEL_BASE / "lgm" / "LGM-main" / "pretrained" / "model_fp16_fixrot.safetensors"
+        )
+    )
+    # 如果 server 环境没有装齐 LGM 依赖，可指定 LGM 专用 Python 解释器（例如 LGM-main/.conda/lgm/python.exe）
+    lgm_python: Optional[str] = None
+    # Zero123++ 默认 6 视角，但 LGM 默认吃 4 视角；这里配置选取哪些索引喂给 LGM
+    # 例如："0,1,2,3" 或 "0,2,3,5"
+    lgm_view_indices: str = "0,1,2,3"
 
     # Apple SHARP (待开源)
     sharp_model: str = "apple/sharp"
