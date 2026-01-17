@@ -1,10 +1,18 @@
 package com.realitylink
 
+import android.app.Activity
+import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +36,11 @@ import com.realitylink.ui.StepInfo
 import com.realitylink.ui.StepStatus
 import com.realitylink.ui.ReconstructionViewModel
 import com.realitylink.ui.theme.RealityLinkTheme
+import coil.compose.AsyncImage
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.Locale
 
 /**
  * RealityLink - 混合现实导购智能体
@@ -266,6 +279,48 @@ fun FeatureCard(
 fun IntentPerceptionScreen(onBack: () -> Unit) {
     val vm: IntentPerceptionViewModel = viewModel()
     val state by vm.state.collectAsState()
+    val context = LocalContext.current
+    var voiceText by remember { mutableStateOf("") }
+    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri -> selectedImageUri = uri }
+    )
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val data = result.data
+                val matches = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                if (!matches.isNullOrEmpty()) {
+                    voiceText = matches[0]
+                }
+            }
+        }
+    )
+
+    fun startSpeechToText() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "说出你的需求，比如：这里放个落地灯")
+        }
+        speechLauncher.launch(intent)
+    }
+
+    fun runAnalyze() {
+        val uri = selectedImageUri ?: return
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        if (bytes == null || bytes.isEmpty()) return
+
+        val mediaType = "image/*".toMediaTypeOrNull()
+        val reqBody = bytes.toRequestBody(mediaType)
+        val imagePart = MultipartBody.Part.createFormData("image", "scene.jpg", reqBody)
+        val voiceBody = (voiceText.ifBlank { "请推荐适合的商品" }).toRequestBody("text/plain".toMediaTypeOrNull())
+        vm.analyze(imagePart, voiceBody)
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -291,21 +346,62 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     Text("📷 VLM环境分析", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "使用Qwen2-VL理解场景意图",
+                        "上传图片 + 文本/语音(转文字)，服务端会输出5个候选商品与尺寸",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = {
-                            // TODO: integrate CameraX / image picker.
-                            // For now call VM only when you have a real image.
-                        },
-                        modifier = Modifier.fillMaxWidth()
+
+                    OutlinedButton(
+                        onClick = { pickImageLauncher.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Default.Face, null)
+                        Icon(Icons.Default.Photo, null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("启动相机分析")
+                        Text(if (selectedImageUri == null) "选择图片" else "已选择图片，重新选择")
+                    }
+
+                    if (selectedImageUri != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AsyncImage(
+                            model = selectedImageUri,
+                            contentDescription = "scene",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = voiceText,
+                        onValueChange = { voiceText = it },
+                        label = { Text("需求描述(可语音输入)") },
+                        placeholder = { Text("例如：这个角落想放一盏北欧风落地灯，高度不要超过160cm") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { startSpeechToText() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Mic, null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("语音转文字")
+                        }
+                        Button(
+                            onClick = { runAnalyze() },
+                            modifier = Modifier.weight(1f),
+                            enabled = selectedImageUri != null,
+                        ) {
+                            Icon(Icons.Default.Search, null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("开始分析")
+                        }
                     }
                 }
             }
@@ -336,30 +432,124 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                 }
             }
 
-            // 结果预览区域（占位）
+            // 结果预览区域
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    when (state) {
-                        is IntentUiState.Idle -> Text(
-                            "等待分析/检索",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        is IntentUiState.Loading -> CircularProgressIndicator()
-                        is IntentUiState.Success -> Text(
-                            "分析完成：${(state as IntentUiState.Success).data.styleDetected}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        is IntentUiState.Error -> Text(
+                when (state) {
+                    is IntentUiState.Idle -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("等待分析", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    is IntentUiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+
+                    is IntentUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
                             "失败：${(state as IntentUiState.Error).message}",
                             color = MaterialTheme.colorScheme.error
                         )
+                    }
+
+                    is IntentUiState.Success -> {
+                        val data = (state as IntentUiState.Success).data
+                        val structured = data.structuredQuery
+                        val candidatesAny = structured["candidates"]
+                        val candidates = (candidatesAny as? List<*>)
+                            ?.mapNotNull { it as? Map<*, *> }
+                            ?: emptyList()
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                Text(
+                                    "风格：${data.styleDetected}",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                val artifact = structured["artifact"] as? Map<*, *>
+                                val artifactDir = artifact?.get("artifact_dir")?.toString()
+                                if (!artifactDir.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text("输出目录：$artifactDir", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+
+                            itemsIndexed(candidates) { idx, c ->
+                                val title = c["title"]?.toString() ?: "候选商品"
+                                val platform = c["platform"]?.toString() ?: ""
+                                val url = c["product_url"]?.toString()
+                                val imageUrl = c["image_url"]?.toString()
+                                val dims = c["dimensions"] as? Map<*, *>
+                                val w = dims?.get("width_cm")?.toString()
+                                val h = dims?.get("height_cm")?.toString()
+                                val d = dims?.get("depth_cm")?.toString()
+                                val dimLine = listOf(
+                                    w?.let { "宽${it}cm" },
+                                    d?.let { "深${it}cm" },
+                                    h?.let { "高${it}cm" },
+                                ).filterNotNull().joinToString(" ")
+
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !url.isNullOrBlank()) {
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                            } catch (_: Exception) {
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (!imageUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = imageUrl,
+                                                contentDescription = "candidate",
+                                                modifier = Modifier.size(72.dp),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(72.dp)
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("No\nImg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("${idx + 1}. $title", fontWeight = FontWeight.SemiBold)
+                                            if (platform.isNotBlank()) {
+                                                Text("平台：$platform", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            if (dimLine.isNotBlank()) {
+                                                Text("尺寸：$dimLine", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            } else {
+                                                Text("尺寸：未解析（可后续从商品参数/详情页抽取）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            if (!url.isNullOrBlank()) {
+                                                Text(
+                                                    "打开链接",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

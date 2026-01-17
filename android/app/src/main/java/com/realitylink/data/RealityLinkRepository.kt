@@ -99,7 +99,48 @@ class FakeRealityLinkRepository : RealityLinkRepository {
                 spaceConstraints = mapOf("room" to "living"),
                 lightingFeatures = mapOf("light" to "soft"),
                 styleDetected = "modern",
-                structuredQuery = mapOf("category" to "sofa"),
+                structuredQuery = mapOf(
+                    "category" to "sofa",
+                    "search_query" to "北欧风 沙发 小户型",
+                    "candidates" to listOf(
+                        mapOf(
+                            "title" to "北欧布艺小沙发 两人位（占位）",
+                            "platform" to "taobao",
+                            "product_url" to "https://www.taobao.com",
+                            "image_url" to null,
+                            "price_cny" to null,
+                            "dimensions" to mapOf(
+                                "width_cm" to 140,
+                                "depth_cm" to 80,
+                                "height_cm" to 85,
+                                "source" to "demo",
+                                "confidence" to 0.0,
+                            ),
+                        ),
+                        mapOf(
+                            "title" to "现代简约小沙发（占位）",
+                            "platform" to "jd",
+                            "product_url" to "https://www.jd.com",
+                            "image_url" to null,
+                            "price_cny" to null,
+                            "dimensions" to mapOf(
+                                "width_cm" to 160,
+                                "depth_cm" to 85,
+                                "height_cm" to 90,
+                                "source" to "demo",
+                                "confidence" to 0.0,
+                            ),
+                        ),
+                    ),
+                    "artifact" to mapOf(
+                        "artifact_dir" to "outputs/phase1/demo_request",
+                        "artifact_files" to mapOf(
+                            "scene" to "outputs/phase1/demo_request/scene.jpg",
+                            "request" to "outputs/phase1/demo_request/request.json",
+                            "recommendations" to "outputs/phase1/demo_request/recommendations.json",
+                        ),
+                    ),
+                ),
             ),
         )
     }

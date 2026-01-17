@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from typing import Optional, List
 from loguru import logger
 
+import hashlib
+
 router = APIRouter()
 
 
@@ -109,35 +111,45 @@ async def search_products(request: ProductSearchRequest):
     - 京东开放平台
     - AutoGLM后台检索
     """
+    from app.services.product_search import get_product_search_service
+
     logger.info(f"Searching products: {request.category}")
 
-    # TODO: Implement actual product search
-    # from app.services.retrieval_service import RetrievalService
-    # service = RetrievalService()
-    # products = await service.search(request)
+    parts: list[str] = [request.category]
+    if request.style:
+        parts.append(request.style)
+    if request.color:
+        parts.extend(request.color)
+    if request.material:
+        parts.extend(request.material)
+    query = " ".join([p for p in parts if p]).strip()
 
-    # Placeholder response
-    return ProductSearchResponse(
-        products=[
+    service = get_product_search_service()
+    candidates = await service.search(query, limit=request.max_results)
+
+    products: list[ProductItem] = []
+    for cand in candidates:
+        url = (cand.product_url or "").strip()
+        sku = hashlib.md5(url.encode("utf-8")).hexdigest()[:12] if url else hashlib.md5(cand.title.encode("utf-8")).hexdigest()[:12]
+        products.append(
             ProductItem(
-                sku_id="TB123456",
-                name="北欧风落地灯 黑色金属款",
-                price=299.0,
-                image_url="https://example.com/lamp1.jpg",
-                source="taobao",
-                attributes={"style": "nordic", "color": "black", "material": "metal"},
-            ),
-            ProductItem(
-                sku_id="JD789012",
-                name="简约现代落地灯 哑光黑",
-                price=359.0,
-                image_url="https://example.com/lamp2.jpg",
-                source="jd",
-                attributes={"style": "modern", "color": "matte_black", "material": "iron"},
-            ),
-        ],
-        total_found=2,
-    )
+                sku_id=f"{cand.platform}:{sku}",
+                name=cand.title,
+                price=float(cand.price_cny) if cand.price_cny is not None else 0.0,
+                image_url=cand.image_url or "",
+                source=cand.platform,
+                attributes={
+                    "product_url": cand.product_url,
+                    "width_cm": cand.width_cm,
+                    "height_cm": cand.height_cm,
+                    "depth_cm": cand.depth_cm,
+                    "dimension_source": cand.dimension_source,
+                    "dimension_confidence": cand.dimension_confidence,
+                },
+            )
+        )
+
+    return ProductSearchResponse(products=products, total_found=len(products))
 
 
 @router.post("/rewrite-query")

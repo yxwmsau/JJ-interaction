@@ -53,6 +53,62 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # ==================== External LLM API (Vision+Text) ====================
+    # Use an OpenAI-compatible endpoint to avoid running local heavyweight VLM.
+    # Example:
+    #   LLM_BASE_URL=https://api.openai.com
+    #   LLM_API_KEY=...
+    #   LLM_MODEL=gpt-4o-mini
+    llm_base_url: str = Field(default_factory=lambda: os.getenv("LLM_BASE_URL", ""))
+    llm_api_key: str = Field(default_factory=lambda: os.getenv("LLM_API_KEY", ""))
+    llm_model: str = Field(default_factory=lambda: os.getenv("LLM_MODEL", ""))
+    llm_timeout_s: int = Field(default_factory=lambda: int(os.getenv("LLM_TIMEOUT_S", "60")))
+    llm_supports_vision: bool = Field(
+        default_factory=lambda: os.getenv("LLM_SUPPORTS_VISION", "true").lower() in {"1", "true", "yes"}
+    )
+
+    # ==================== Product Search Providers ====================
+    # Selection: auto -> official -> serpapi -> demo
+    # Values: auto | official | serpapi | demo
+    product_search_provider: Literal["auto", "official", "serpapi", "demo"] = Field(
+        default_factory=lambda: os.getenv("PRODUCT_SEARCH_PROVIDER", "auto").lower()
+        if os.getenv("PRODUCT_SEARCH_PROVIDER")
+        else "auto"
+    )
+
+    # Recommended for demos: SerpAPI (Google results with thumbnails)
+    serpapi_api_key: str = Field(default_factory=lambda: os.getenv("SERPAPI_API_KEY", ""))
+    product_search_timeout_s: int = Field(default_factory=lambda: int(os.getenv("PRODUCT_SEARCH_TIMEOUT_S", "20")))
+
+    # ---- Taobao/Tmall (TOP + Taobaoke) ----
+    # Gateway: https://gw.api.taobao.com/router/rest
+    taobao_gateway_url: str = Field(
+        default_factory=lambda: os.getenv("TAOBAO_GATEWAY_URL", "https://gw.api.taobao.com/router/rest")
+    )
+    taobao_app_key: str = Field(default_factory=lambda: os.getenv("TAOBAO_APP_KEY", ""))
+    taobao_app_secret: str = Field(default_factory=lambda: os.getenv("TAOBAO_APP_SECRET", ""))
+    # Taobaoke requires an adzone_id to generate promotion/click URLs.
+    taobao_adzone_id: str = Field(default_factory=lambda: os.getenv("TAOBAO_ADZONE_ID", ""))
+
+    # ---- JD (JOS / Union Open Platform) ----
+    # Gateway (common): https://api.jd.com/routerjson
+    jd_gateway_url: str = Field(default_factory=lambda: os.getenv("JD_GATEWAY_URL", "https://api.jd.com/routerjson"))
+    jd_app_key: str = Field(default_factory=lambda: os.getenv("JD_APP_KEY", ""))
+    jd_app_secret: str = Field(default_factory=lambda: os.getenv("JD_APP_SECRET", ""))
+    jd_access_token: str = Field(default_factory=lambda: os.getenv("JD_ACCESS_TOKEN", ""))
+    # Optional but commonly required depending on the specific Union API permission.
+    jd_site_id: str = Field(default_factory=lambda: os.getenv("JD_SITE_ID", ""))
+    jd_position_id: str = Field(default_factory=lambda: os.getenv("JD_POSITION_ID", ""))
+
+    # ==================== Artifacts for Downstream Modules ====================
+    # Default is <repo>/outputs (already gitignored)
+    artifact_base_dir: str = Field(
+        default_factory=lambda: os.getenv(
+            "ARTIFACT_BASE_DIR",
+            str(_repo_root() / "outputs"),
+        )
+    )
+
     # Model Paths (使用项目根目录的绝对路径)
     model_base_path: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE))
 

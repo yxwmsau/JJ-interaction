@@ -15,7 +15,7 @@ object AppContainer {
      *
      * For now we keep it false so UI can be developed offline.
      */
-    private const val USE_REAL_SERVER = false
+    private const val USE_REAL_SERVER = true
 
     val repository: RealityLinkRepository by lazy {
         if (USE_REAL_SERVER) {
