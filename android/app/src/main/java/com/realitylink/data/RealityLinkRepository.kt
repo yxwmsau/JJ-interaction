@@ -13,7 +13,7 @@ interface RealityLinkRepository {
     suspend fun health(): Result<HealthResponse>
 
     suspend fun analyzeEnvironment(
-        image: MultipartBody.Part,
+        image: MultipartBody.Part?,
         voiceCommand: RequestBody,
     ): Result<EnvironmentAnalysisResponse>
 
@@ -39,7 +39,7 @@ class RealRealityLinkRepository(
     }
 
     override suspend fun analyzeEnvironment(
-        image: MultipartBody.Part,
+        image: MultipartBody.Part?,
         voiceCommand: RequestBody,
     ): Result<EnvironmentAnalysisResponse> {
         return runCatching {
@@ -91,7 +91,7 @@ class FakeRealityLinkRepository : RealityLinkRepository {
     }
 
     override suspend fun analyzeEnvironment(
-        image: MultipartBody.Part,
+        image: MultipartBody.Part?,
         voiceCommand: RequestBody,
     ): Result<EnvironmentAnalysisResponse> {
         return Result.success(

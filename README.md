@@ -87,8 +87,16 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 conda activate E:\ruanchaung\RealityLink\realitylink
 cd E:\ruanchaung\RealityLink\server
 python -m pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+如果你在 Windows 上遇到“工作目录不一致导致 `ModuleNotFoundError: No module named 'app'` / 代理影响本地请求”等问题，推荐用仓库脚本启动：
+
+```powershell
+./scripts/run_server.ps1
+```
+
+Android 模拟器访问本机后端请使用：`http://10.0.2.2:8000/`
 
 ---
 

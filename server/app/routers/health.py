@@ -1,6 +1,7 @@
 """Health check router."""
 from fastapi import APIRouter
 from app.config import settings
+from app.services.llm_client import get_llm_client
 
 router = APIRouter()
 
@@ -8,10 +9,13 @@ router = APIRouter()
 @router.get("/health")
 async def health_check():
     """Check server health status."""
+    llm = get_llm_client()
     return {
         "status": "healthy",
         "service": settings.app_name,
         "device": settings.device,
+        "llm_enabled": llm.enabled(),
+        "product_search_provider": getattr(settings, "product_search_provider", "auto"),
     }
 
 

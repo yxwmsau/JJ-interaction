@@ -86,9 +86,29 @@ class LLMClient:
         }
 
         async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+            except httpx.HTTPStatusError as e:
+                # Some OpenAI-compatible vendors do not support `response_format`.
+                # Retry once without it to improve compatibility.
+                status = getattr(e.response, "status_code", None)
+                body = ""
+                try:
+                    body = e.response.text
+                except Exception:
+                    body = ""
+
+                if status in {400, 422} and "response_format" in body:
+                    payload2 = dict(payload)
+                    payload2.pop("response_format", None)
+                    logger.warning("LLM endpoint rejected response_format; retrying without it")
+                    resp2 = await client.post(url, headers=headers, json=payload2)
+                    resp2.raise_for_status()
+                    data = resp2.json()
+                else:
+                    raise
 
         text = (
             data.get("choices", [{}])[0]

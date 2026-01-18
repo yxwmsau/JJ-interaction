@@ -6,14 +6,96 @@ Phase 1: Intent Perception & Multimodal Retrieval Router
 - Qwen2-VL: 多模态意图理解
 - Query Rewrite Agent: 结构化搜索词生成
 """
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional, List
 from loguru import logger
 
 import hashlib
+import ipaddress
+from urllib.parse import quote, urlparse
+
+import httpx
+from fastapi.responses import Response
 
 router = APIRouter()
+
+
+_ALLOWED_IMAGE_HOST_SUFFIXES = (
+    "serpapi.com",
+    "googleusercontent.com",
+    "gstatic.com",
+    "taobao.com",
+    "tmall.com",
+    "jd.com",
+    "360buyimg.com",
+    "alicdn.com",
+)
+
+
+def _is_safe_image_url(url: str) -> bool:
+    try:
+        u = urlparse(url)
+        if u.scheme not in {"http", "https"}:
+            return False
+        host = u.hostname
+        if not host:
+            return False
+
+        # Block local / private IP SSRF.
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local:
+                return False
+        except ValueError:
+            # Not an IP literal.
+            pass
+
+        h = host.lower()
+        if h in {"localhost"} or h.startswith("127."):
+            return False
+        return any(h == suf or h.endswith("." + suf) for suf in _ALLOWED_IMAGE_HOST_SUFFIXES)
+    except Exception:
+        return False
+
+
+def _proxy_image_url(request: Request, original_url: str) -> str:
+    base = str(request.base_url).rstrip("/")
+    return f"{base}/api/v1/retrieval/image?url={quote(original_url, safe='') }"
+
+
+@router.get("/image", name="proxy_image", include_in_schema=False)
+async def proxy_image(url: str):
+    """Proxy external images to make mobile clients load reliably.
+
+    We restrict hosts to a small allow-list to avoid SSRF.
+    """
+    if not url or not _is_safe_image_url(url):
+        raise HTTPException(status_code=400, detail="Invalid or unsafe image url")
+
+    host = (urlparse(url).hostname or "").strip()
+
+    def _headers(with_referer: bool) -> dict[str, str]:
+        h = {
+            "User-Agent": "Mozilla/5.0 (RealityLink image proxy)",
+            "Accept": "image/*,*/*;q=0.8",
+        }
+        if with_referer and host:
+            h["Referer"] = f"https://{host}/"
+            h["Origin"] = f"https://{host}"
+        return h
+
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+        r = await client.get(url, headers=_headers(True))
+        if r.status_code in (401, 403):
+            r = await client.get(url, headers=_headers(False))
+        r.raise_for_status()
+
+    content_type = r.headers.get("content-type", "application/octet-stream")
+    # Cache in client/CDN for 1 day.
+    resp = Response(content=r.content, media_type=content_type)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 class EnvironmentAnalysisRequest(BaseModel):
@@ -58,7 +140,8 @@ class ProductSearchResponse(BaseModel):
 
 @router.post("/analyze", response_model=EnvironmentAnalysisResponse)
 async def analyze_environment(
-    image: UploadFile = File(..., description="环境照片"),
+    request: Request,
+    image: Optional[UploadFile] = File(None, description="环境照片(可选)"),
     voice_command: str = Form(..., description="用户语音指令"),
 ):
     """
@@ -81,7 +164,9 @@ async def analyze_environment(
     start_time = time.time()
 
     # Read image
-    image_bytes = await image.read()
+    image_bytes = b""
+    if image is not None:
+        image_bytes = await image.read()
     logger.info(f"Received image: {len(image_bytes)} bytes")
 
     # Use VLM service
@@ -91,16 +176,31 @@ async def analyze_environment(
     processing_time = int((time.time() - start_time) * 1000)
     logger.info(f"Environment analysis completed in {processing_time}ms")
 
+    structured = result.get("structured_query", {})
+    # Rewrite candidate image_url through proxy for mobile display stability.
+    try:
+        cands = structured.get("candidates")
+        if isinstance(cands, list):
+            for c in cands:
+                if not isinstance(c, dict):
+                    continue
+                img = c.get("image_url")
+                if isinstance(img, str) and img.strip():
+                    c.setdefault("image_url_original", img)
+                    c["image_url"] = _proxy_image_url(request, img)
+    except Exception:
+        pass
+
     return EnvironmentAnalysisResponse(
         space_constraints=result.get("space_constraints", {}),
         lighting_features=result.get("lighting_features", {}),
         style_detected=result.get("style_detected", "unknown"),
-        structured_query=result.get("structured_query", {}),
+        structured_query=structured,
     )
 
 
 @router.post("/search", response_model=ProductSearchResponse)
-async def search_products(request: ProductSearchRequest):
+async def search_products(req: Request, request: ProductSearchRequest):
     """
     Phase 1.2: 商品检索
 
@@ -148,6 +248,41 @@ async def search_products(request: ProductSearchRequest):
                 },
             )
         )
+
+    # Persist search result as Phase-1 artifact for downstream modules (no schema changes).
+    try:
+        from app.services.artifact_writer import get_artifact_writer
+
+        writer = get_artifact_writer()
+        artifact_info = await writer.write_search(
+            query=query,
+            request_payload=request.model_dump(),
+            response_payload={
+                "products": [p.model_dump() for p in products],
+                "total_found": len(products),
+            },
+        )
+        for p in products:
+            try:
+                p.attributes["artifact_dir"] = artifact_info.get("artifact_dir")
+                p.attributes["artifact_event_id"] = artifact_info.get("event_id")
+            except Exception:
+                continue
+    except Exception:
+        # Best-effort only; never fail the API call.
+        pass
+
+    # Rewrite image_url through proxy for Android reliability while preserving original.
+    try:
+        # NOTE: Do this AFTER artifact writing so artifacts keep the original URL.
+        for p in products:
+            img = (p.image_url or "").strip()
+            if not img:
+                continue
+            p.attributes.setdefault("image_url_original", img)
+            p.image_url = _proxy_image_url(req, img)
+    except Exception:
+        pass
 
     return ProductSearchResponse(products=products, total_found=len(products))
 

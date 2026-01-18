@@ -1,5 +1,6 @@
 package com.realitylink.network
 
+import com.google.gson.annotations.SerializedName
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import retrofit2.Response
@@ -19,7 +20,7 @@ interface RealityLinkApi {
     @Multipart
     @POST("api/v1/retrieval/analyze")
     suspend fun analyzeEnvironment(
-        @Part image: MultipartBody.Part,
+        @Part image: MultipartBody.Part?,
         @Part("voice_command") voiceCommand: RequestBody
     ): Response<EnvironmentAnalysisResponse>
 
@@ -135,18 +136,22 @@ data class ProductSearchRequest(
     val style: String? = null,
     val color: List<String>? = null,
     val material: List<String>? = null,
+    @SerializedName("max_results")
     val maxResults: Int = 5
 )
 
 data class ProductSearchResponse(
     val products: List<ProductItem>,
+    @SerializedName("total_found")
     val totalFound: Int
 )
 
 data class ProductItem(
+    @SerializedName("sku_id")
     val skuId: String,
     val name: String,
     val price: Double,
+    @SerializedName("image_url")
     val imageUrl: String,
     val source: String,
     val attributes: Map<String, Any>

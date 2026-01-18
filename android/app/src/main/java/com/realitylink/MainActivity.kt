@@ -26,7 +26,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import android.content.Intent
+import android.widget.ProgressBar
 import com.realitylink.ar.ARViewActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.realitylink.ui.IntentPerceptionViewModel
@@ -37,6 +39,8 @@ import com.realitylink.ui.StepStatus
 import com.realitylink.ui.ReconstructionViewModel
 import com.realitylink.ui.theme.RealityLinkTheme
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -77,6 +81,53 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+@Composable
+private fun NativeLoadingIndicator() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(factory = { ctx -> ProgressBar(ctx) })
+    }
+}
+
+@Composable
+private fun ImageThumb(
+    url: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val u = (url ?: "").trim()
+    if (u.isBlank()) {
+        Box(
+            modifier = modifier
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("No\nImg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+
+    SubcomposeAsyncImage(
+        model = u,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        loading = {
+            Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                AndroidView(factory = { ctx -> ProgressBar(ctx) }, modifier = Modifier.size(20.dp))
+            }
+        },
+        error = {
+            Box(
+                modifier = modifier
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Img\nErr", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        success = { SubcomposeAsyncImageContent() },
+    )
 }
 
 @Composable
@@ -279,9 +330,12 @@ fun FeatureCard(
 fun IntentPerceptionScreen(onBack: () -> Unit) {
     val vm: IntentPerceptionViewModel = viewModel()
     val state by vm.state.collectAsState()
+    val searchState by vm.searchState.collectAsState()
     val context = LocalContext.current
     var voiceText by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var manualSearchQuery by remember { mutableStateOf("") }
+    var showManualSearchResult by remember { mutableStateOf(false) }
 
     val pickImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -311,15 +365,25 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
     }
 
     fun runAnalyze() {
-        val uri = selectedImageUri ?: return
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        if (bytes == null || bytes.isEmpty()) return
+        showManualSearchResult = false
+        val voiceBody = (voiceText.ifBlank { "请推荐适合的商品" })
+            .toRequestBody("text/plain".toMediaTypeOrNull())
 
-        val mediaType = "image/*".toMediaTypeOrNull()
-        val reqBody = bytes.toRequestBody(mediaType)
-        val imagePart = MultipartBody.Part.createFormData("image", "scene.jpg", reqBody)
-        val voiceBody = (voiceText.ifBlank { "请推荐适合的商品" }).toRequestBody("text/plain".toMediaTypeOrNull())
+        val imagePart: MultipartBody.Part? = selectedImageUri
+            ?.let { uri -> context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { bytes ->
+                val mediaType = "image/*".toMediaTypeOrNull()
+                val reqBody = bytes.toRequestBody(mediaType)
+                MultipartBody.Part.createFormData("image", "scene.jpg", reqBody)
+            }
+
         vm.analyze(imagePart, voiceBody)
+    }
+
+    fun runManualSearch() {
+        showManualSearchResult = true
+        vm.searchProductsByText(manualSearchQuery)
     }
     Scaffold(
         topBar = {
@@ -346,7 +410,7 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     Text("📷 VLM环境分析", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "上传图片 + 文本/语音(转文字)，服务端会输出5个候选商品与尺寸",
+                        "可选上传图片 + 文本/语音(转文字)，服务端会输出5个候选商品与尺寸",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
@@ -396,7 +460,7 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                         Button(
                             onClick = { runAnalyze() },
                             modifier = Modifier.weight(1f),
-                            enabled = selectedImageUri != null,
+                            enabled = selectedImageUri != null || voiceText.isNotBlank(),
                         ) {
                             Icon(Icons.Default.Search, null)
                             Spacer(modifier = Modifier.width(8.dp))
@@ -413,8 +477,8 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     OutlinedTextField(
-                        value = "",
-                        onValueChange = { },
+                        value = manualSearchQuery,
+                        onValueChange = { manualSearchQuery = it },
                         placeholder = { Text("描述您想要的商品...") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -422,7 +486,7 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     Spacer(modifier = Modifier.height(12.dp))
                     
                     Button(
-                        onClick = { /* TODO: 检索商品 */ },
+                        onClick = { runManualSearch() },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Search, null)
@@ -438,13 +502,109 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                when (state) {
+                if (showManualSearchResult) {
+                    when (searchState) {
+                        is com.realitylink.ui.ProductSearchUiState.Idle -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("请输入关键词并点击检索", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        is com.realitylink.ui.ProductSearchUiState.Loading -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            NativeLoadingIndicator()
+                        }
+
+                        is com.realitylink.ui.ProductSearchUiState.Error -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "失败：${(searchState as com.realitylink.ui.ProductSearchUiState.Error).message}",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
+                        is com.realitylink.ui.ProductSearchUiState.Success -> {
+                            val products = (searchState as com.realitylink.ui.ProductSearchUiState.Success).products
+                            if (products.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("没有搜到结果（可以换个关键词）", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    item {
+                                        val artifactDir = products.firstOrNull()?.attributes?.get("artifact_dir")?.toString()
+                                        if (!artifactDir.isNullOrBlank()) {
+                                            Text("输出目录：$artifactDir", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    itemsIndexed(products) { idx, p ->
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (p.imageUrl.isNotBlank()) {
+                                                    ImageThumb(
+                                                        url = p.imageUrl,
+                                                        contentDescription = "product",
+                                                        modifier = Modifier.size(72.dp),
+                                                    )
+                                                } else {
+                                                    ImageThumb(
+                                                        url = null,
+                                                        contentDescription = "product",
+                                                        modifier = Modifier.size(72.dp),
+                                                    )
+                                                }
+
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("${idx + 1}. ${p.name}", fontWeight = FontWeight.SemiBold)
+                                                    Text("价格：¥${p.price}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("来源：${p.source}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    val attrs = (p.attributes as? Map<*, *>) ?: emptyMap<Any?, Any?>()
+                                                    val url = attrs["product_url"]?.toString()
+                                                    if (!url.isNullOrBlank()) {
+                                                        Text(
+                                                            "打开链接",
+                                                            fontSize = 12.sp,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.clickable {
+                                                                try {
+                                                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                                                } catch (_: Exception) {
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else when (state) {
                     is IntentUiState.Idle -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("等待分析", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
                     is IntentUiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        NativeLoadingIndicator()
                     }
 
                     is IntentUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -456,7 +616,7 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
 
                     is IntentUiState.Success -> {
                         val data = (state as IntentUiState.Success).data
-                        val structured = data.structuredQuery
+                        val structured = (data.structuredQuery as? Map<*, *>) ?: emptyMap<Any?, Any?>()
                         val candidatesAny = structured["candidates"]
                         val candidates = (candidatesAny as? List<*>)
                             ?.mapNotNull { it as? Map<*, *> }
@@ -486,6 +646,12 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                                 val platform = c["platform"]?.toString() ?: ""
                                 val url = c["product_url"]?.toString()
                                 val imageUrl = c["image_url"]?.toString()
+                                val priceAny = c["price_cny"]
+                                val priceText = when (priceAny) {
+                                    null -> null
+                                    is Number -> priceAny.toDouble().let { if (it > 0) "¥$it" else "¥0" }
+                                    else -> priceAny.toString().takeIf { it.isNotBlank() }
+                                }
                                 val dims = c["dimensions"] as? Map<*, *>
                                 val w = dims?.get("width_cm")?.toString()
                                 val h = dims?.get("height_cm")?.toString()
@@ -511,27 +677,19 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        if (!imageUrl.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = imageUrl,
-                                                contentDescription = "candidate",
-                                                modifier = Modifier.size(72.dp),
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(72.dp)
-                                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text("No\nImg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
+                                        ImageThumb(
+                                            url = imageUrl,
+                                            contentDescription = "candidate",
+                                            modifier = Modifier.size(72.dp),
+                                        )
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("${idx + 1}. $title", fontWeight = FontWeight.SemiBold)
                                             if (platform.isNotBlank()) {
                                                 Text("平台：$platform", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            if (!priceText.isNullOrBlank()) {
+                                                Text("价格：$priceText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                             if (dimLine.isNotBlank()) {
                                                 Text("尺寸：$dimLine", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

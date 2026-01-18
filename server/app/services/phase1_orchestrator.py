@@ -50,7 +50,7 @@ async def run_phase1_recommendation(
         )
 
         try:
-            intent = await llm.chat_json(prompt=prompt, image_bytes=scene_image_bytes)
+            intent = await llm.chat_json(prompt=prompt, image_bytes=(scene_image_bytes or None))
             search_query = (intent.get("search_query") or voice_command).strip()
         except Exception as e:
             logger.warning(f"LLM intent analysis failed; fallback to raw query: {e}")

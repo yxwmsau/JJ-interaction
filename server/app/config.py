@@ -41,7 +41,9 @@ class Settings(BaseSettings):
     """Application settings with environment variable support."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Always prefer <repo>/server/.env so starting uvicorn from repo root still works.
+        # Keep a fallback to ".env" for compatibility with existing setups.
+        env_file=(str(_repo_root() / "server" / ".env"), ".env"),
         env_file_encoding="utf-8",
         # Allow fields like model_base_path / model_url without warnings.
         protected_namespaces=(),
