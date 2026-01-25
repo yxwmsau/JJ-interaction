@@ -36,6 +36,13 @@ plyfile==1.0.3
 trimesh==4.1.4
 pygltflib==1.16.1
 
+# LGM runtime deps (for models/lgm/LGM-main/infer_from_views.py)
+imageio
+kiui>=0.2.3
+roma
+tyro
+lpips
+
 # VLM (MiniCPM-V)
 # Uses transformers + custom code
 

@@ -54,8 +54,8 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 
 | 模块 | 文件 | 现状 | 原因 |
 |------|------|------|------|
-| **多视角生成** | `multiview_generation.py` | （旧描述已过期） | 已在 Windows CUDA 环境串联跑通 |
-| **3DGS生成** | `gaussian_generation.py` | （旧描述已过期） | 已通过子进程调用 LGM-main 生成真实 PLY |
+| **多视角生成** | `multiview_generation.py` | ✅ Windows CUDA 已跑通 | 使用 diffusers custom pipeline 加载 Zero123++（`inference.py`） |
+| **3DGS生成** | `gaussian_generation.py` | ✅ Windows CUDA 已跑通 | server 侧子进程调用 `models/lgm/LGM-main` 生成真实 PLY |
 | **视觉定位** | `agent_service.py` | **返回固定坐标** | GLM-4V grounding未集成，见下文详解 |
 | **商品检索** | `retrieval.py` | Mock数据 | 需要对接电商API |
 | **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |  
@@ -100,38 +100,33 @@ Android 模拟器访问本机后端请使用：`http://10.0.2.2:8000/`
 
 ---
 
+## Windows 本机复现（三模型串联）
+
+如果你要在任意机器上复现 “去背(BiRefNet) → 多视角(Zero123++) → 3DGS(LGM)” 并做端到端验证：
+
+- 云端单环境部署（权威）： [docs/reproducible_pipeline.md](docs/reproducible_pipeline.md)
+- 端到端测试脚本： [test_pipeline.py](test_pipeline.py)
+
+示例（指定任意测试图片并保存输出）：
+
+```powershell
+E:\ruanchaung\RealityLink\realitylink\python.exe test_pipeline.py --image E:\path\to\input.jpg --out-dir E:\path\to\outputs --save-rmbg
+```
+
+---
+
 ## 未完成模块详解
 
 ### 1. LGM 3D高斯生成 (gaussian_generation.py)
 
-**现状**: 第86行返回随机PLY数据
-```python
-# 当前代码 (占位符)
-ply_data = self._create_placeholder_ply(num_points)  # 随机数据!
-```
+**现状**: ✅ Windows CUDA 已跑通并输出真实 `.ply`。
 
-**为什么没实现**:
-- LGM不是标准HuggingFace模型，没有 `from_pretrained()` 接口
-- 需要克隆 [LGM官方仓库](https://github.com/3DTopia/LGM) 并导入其自定义代码
-- 输入格式需要特殊处理（6视角图像拼接为特定layout）
-- 我在Mac上无法测试CUDA代码
+实现说明：
+- server 侧通过子进程调用 `models/lgm/LGM-main/infer_from_views.py`
+- 输入：Zero123++ 生成的多视角图（默认取 4 张喂给 LGM）
+- 输出：`models/outputs/<task_id>/<task_id>.ply`
 
-**如何修复**:
-```python
-# 需要的实现 (示例)
-import sys
-sys.path.append('/path/to/LGM')
-from core.models import LGM
-from core.options import config_defaults
-
-model = LGM(config_defaults)
-model.load_state_dict(torch.load('model.safetensors'))
-gaussians = model.forward(multiview_images)  # 需要研究其API
-```
-
-**我现在能改吗**:
-- 可以写代码框架，但无法测试（需要CUDA GPU + 克隆LGM仓库）
-- 建议在服务器上边调试边完善
+如果你的机器跑不起来，优先按 [docs/reproducible_pipeline.md](docs/reproducible_pipeline.md) 排查（重点是安装/编译 `diff-gaussian-rasterization-main`）。
 
 ---
 
@@ -171,21 +166,9 @@ async def _find_element(self, screenshot, element_description):
 
 ### 3. Zero123++ 多视角生成 (multiview_generation.py)
 
-**现状**: 代码写好了，但未实际测试
-```python
-self.pipeline = DiffusionPipeline.from_pretrained(
-    settings.zero123_model,
-    torch_dtype=torch.float16,  # 需要CUDA
-)
-```
+**现状**: ✅ Windows CUDA 已跑通。
 
-**为什么没测试**:
-- Zero123++的diffusers实现需要CUDA
-- Mac MPS会报错
-
-**我现在能改吗**:
-- 代码应该是对的，在CUDA服务器上应该能跑
-- 可能需要微调参数
+注意：必须用包含 `inference.py` 的 HuggingFace repo（例如 `sudo-ai/zero123plus-v1.1`），否则会缺自定义 pipeline 并加载失败。
 
 ---
 
@@ -205,8 +188,8 @@ self.pipeline = DiffusionPipeline.from_pretrained(
 │   │       ├── vlm_service.py         # ✅ 完整实现
 │   │       ├── background_removal.py  # ✅ 完整实现
 │   │       ├── depth_estimation.py    # ✅ 完整实现
-│   │       ├── multiview_generation.py # ⚠️ 待测试
-│   │       ├── gaussian_generation.py  # ❌ 占位符
+│   │       ├── multiview_generation.py # ✅ Windows CUDA 已跑通
+│   │       ├── gaussian_generation.py  # ✅ Windows CUDA 已跑通
 │   │       └── agent_service.py        # ❌ 视觉定位未实现
 │   └── requirements.txt
 │
@@ -252,8 +235,9 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/analyze" \
   -F "image=@room.jpg" \
   -F "voice_command=这里放个落地灯"
 
-# 3DGS生成 (返回随机数据 ❌)
-curl -X POST "http://localhost:8000/api/v1/reconstruction/generate-3dgs"
+# 3DGS 生成（真实 PLY ✅）
+curl -X POST "http://localhost:8000/api/v1/reconstruction/pipeline" \
+   -F "image=@test.jpg"
 ```
 
 ---
