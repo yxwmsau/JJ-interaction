@@ -144,6 +144,12 @@ Windows 也可以用脚本一键生成：
 powershell -ExecutionPolicy Bypass -File scripts\gen_local_env.ps1
 ```
 
+Linux（bash）也可以用脚本一键生成：
+
+```bash
+bash scripts/gen_local_env.sh
+```
+
 它会：
 - 自动推导 `REPO_ROOT`
 - 生成 `server/.env`
