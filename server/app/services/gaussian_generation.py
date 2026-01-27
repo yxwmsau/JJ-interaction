@@ -1,11 +1,12 @@
 """Gaussian Generation Service (LGM)
 
-当前实现策略（Windows 优先跑通）：
+实现策略（单环境可复现）：
 - server 进程不直接 import/加载 LGM 的重依赖
-- 通过子进程调用 models/lgm/LGM-main/infer.py 生成真实 .ply
+- 通过子进程调用 vendored 的 models/lgm/LGM-main 脚本生成真实 .ply
 
-注意：LGM-main 默认内部生成 4 视角（ImageDream/MVDream），其输入接口目前是单图路径。
-因此 generate_gaussians(multiview_images) 现阶段会退化为选取第一张视角图作为输入。
+多视角入口：infer_from_views.py
+- 输入：Zero123++ 生成的多视角图（默认取 4 张给 LGM）
+- 输出：.ply
 """
 
 from __future__ import annotations
@@ -38,10 +39,13 @@ class GaussianGenerationService:
 
         lgm_root = Path(settings.lgm_root)
         infer_py = lgm_root / "infer.py"
+        infer_from_views_py = lgm_root / "infer_from_views.py"
         ckpt = Path(settings.lgm_checkpoint)
 
         if not infer_py.exists():
             raise FileNotFoundError(f"LGM infer.py not found: {infer_py}")
+        if not infer_from_views_py.exists():
+            raise FileNotFoundError(f"LGM infer_from_views.py not found: {infer_from_views_py}")
         if not ckpt.exists():
             raise FileNotFoundError(f"LGM checkpoint not found: {ckpt}")
 

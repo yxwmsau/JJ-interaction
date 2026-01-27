@@ -14,6 +14,7 @@ $hubCache = Join-Path $cacheRoot 'hub'
 $tfCache = Join-Path $cacheRoot 'transformers'
 
 $lgmPy = Join-Path $repoRoot 'models\lgm\LGM-main\.conda\lgm\python.exe'
+$zero123Model = Join-Path $repoRoot 'models\zero123plus-v1.2'
 
 New-Item -ItemType Directory -Force -Path $serverDir | Out-Null
 New-Item -ItemType Directory -Force -Path $cacheRoot | Out-Null
@@ -30,8 +31,8 @@ $lines = @(
   "TRANSFORMERS_CACHE=$tfCache",
   "HF_HUB_DISABLE_SYMLINKS_WARNING=1",
   '',
-  '# Use repo id that contains inference.py (custom pipeline)',
-  'ZERO123_MODEL=sudo-ai/zero123plus-v1.1',
+  '# Use local dir (bundled under repo) so it works offline once downloaded',
+  "ZERO123_MODEL=$zero123Model",
   '',
   '# Optional: force device (cuda/cpu)',
   '# DEVICE=cuda',

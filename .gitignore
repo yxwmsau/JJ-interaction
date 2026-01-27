@@ -27,8 +27,29 @@ env/
 .venv/
 
 # ==================== Models ====================
-# AI模型文件 (通过setup_models.sh脚本下载，约47GB)
-models/
+# AI 模型文件（默认不进仓库：权重体积大）
+# 但我们会把 LGM + diff-gaussian-rasterization 的“源码”带进仓库，便于 clone 后直接编译。
+models/**
+
+# Allow vendored LGM source (code only)
+!models/lgm/
+!models/lgm/LGM-main/
+!models/lgm/LGM-main/**
+
+# Never commit local environments / caches / outputs inside LGM
+models/lgm/LGM-main/.conda/
+models/lgm/LGM-main/workspace*/
+models/lgm/LGM-main/__pycache__/
+models/lgm/LGM-main/**/__pycache__/
+models/lgm/LGM-main/**/*.py[cod]
+
+# Never commit pretrained weights
+models/lgm/LGM-main/pretrained/*.safetensors
+models/lgm/LGM-main/pretrained/*.bin
+
+# Never commit build artifacts under diff-gaussian-rasterization
+models/lgm/LGM-main/diff-gaussian-rasterization-main/build/
+models/lgm/LGM-main/diff-gaussian-rasterization-main/**/__pycache__/
 *.pt
 *.pth
 *.ckpt
@@ -37,6 +58,9 @@ models/
 *.onnx
 *.ply
 *.splat
+
+# ==================== Docs ====================
+*.docx
 
 # ==================== Android ====================
 # Gradle files

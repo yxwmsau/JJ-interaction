@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+import platform
+import shutil
 
 
 def _repo_root() -> Path:
@@ -20,6 +22,11 @@ def _check_import(mod: str) -> tuple[bool, str]:
         return True, "ok"
     except Exception as e:  # noqa: BLE001
         return False, f"{type(e).__name__}: {e}"
+
+
+def _which(cmd: str) -> str:
+    p = shutil.which(cmd)
+    return p or ""
 
 
 def main() -> int:
@@ -46,7 +53,9 @@ def main() -> int:
     required_paths = [
         repo / "server" / "requirements.txt",
         repo / "models" / "birefnet" / "model.safetensors",
+        repo / "models" / "lgm" / "LGM-main" / "infer.py",
         repo / "models" / "lgm" / "LGM-main" / "infer_from_views.py",
+        repo / "models" / "lgm" / "LGM-main" / "core" / "options.py",
         repo / "models" / "lgm" / "LGM-main" / "pretrained" / "model_fp16_fixrot.safetensors",
     ]
 
@@ -102,6 +111,22 @@ def main() -> int:
             _print_kv("cuda_device", torch.cuda.get_device_name(0))
     except Exception as e:  # noqa: BLE001
         _print_kv("torch", f"{type(e).__name__}: {e}")
+
+    # Toolchain (needed for building diff-gaussian-rasterization)
+    print("\nToolchain")
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        cl_path = _which("cl")
+        nvcc_path = _which("nvcc")
+        _print_kv("cl", cl_path or "MISSING (install VS Build Tools / run VS Developer Prompt)")
+        _print_kv("nvcc", nvcc_path or "MISSING (install CUDA Toolkit or conda cuda-nvcc)")
+    else:
+        gcc_path = _which("gcc")
+        gpp_path = _which("g++")
+        nvcc_path = _which("nvcc")
+        _print_kv("gcc", gcc_path or "MISSING")
+        _print_kv("g++", gpp_path or "MISSING")
+        _print_kv("nvcc", nvcc_path or "MISSING")
 
     print("\nResult")
     if missing:
