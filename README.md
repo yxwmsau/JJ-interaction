@@ -79,13 +79,13 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 配置方法（示例：本机双环境）：
 - 复制 `server/.env.example` 为 `server/.env`
 - 在 `server/.env` 里设置：
-   - `LGM_PYTHON=E:\ruanchaung\RealityLink\models\lgm\LGM-main\.conda\lgm\python.exe`
+   - `LGM_PYTHON=models\lgm\LGM-main\.conda\lgm\python.exe`
    - `LGM_VIEW_INDICES=0,1,2,3`
 
 启动方法（PowerShell）：
 ```powershell
-conda activate E:\ruanchaung\RealityLink\realitylink
-cd E:\ruanchaung\RealityLink\server
+conda activate <YOUR_ENV>
+cd .\server
 python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
@@ -110,7 +110,7 @@ Android 模拟器访问本机后端请使用：`http://10.0.2.2:8000/`
 示例（指定任意测试图片并保存输出）：
 
 ```powershell
-E:\ruanchaung\RealityLink\realitylink\python.exe test_pipeline.py --image E:\path\to\input.jpg --out-dir E:\path\to\outputs --save-rmbg
+python test_pipeline.py --image path\to\input.jpg --out-dir outputs --save-rmbg
 ```
 
 ---
@@ -168,7 +168,7 @@ async def _find_element(self, screenshot, element_description):
 
 **现状**: ✅ Windows CUDA 已跑通。
 
-注意：必须用包含 `inference.py` 的 HuggingFace repo（例如 `sudo-ai/zero123plus-v1.1`），否则会缺自定义 pipeline 并加载失败。
+注意：必须用包含 `inference.py` 的 HuggingFace repo（例如 `sudo-ai/zero123plus-v1.2`），否则会缺自定义 pipeline 并加载失败。
 
 ---
 

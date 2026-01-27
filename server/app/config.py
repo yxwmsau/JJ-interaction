@@ -9,7 +9,7 @@ RealityLink Server Configuration
 - GUI Agent: Mobile-Agent-v3 / AutoGLM
 """
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, field_validator
 from functools import lru_cache
 from typing import Optional, Literal
 from pathlib import Path
@@ -19,6 +19,45 @@ import os
 def _repo_root() -> Path:
     # server/app/config.py -> server/app -> server -> repo
     return Path(__file__).resolve().parents[2]
+
+
+def _resolve_repo_relative_path(raw: str) -> str:
+    """Resolve a repo-relative path string to an absolute path.
+
+    - If `raw` is already absolute, returns it (expanded).
+    - If `raw` is relative, treats it as relative to repo root.
+
+    Note: This should only be used for values that are intended to be filesystem paths.
+    """
+
+    v = os.path.expandvars(str(raw)).strip()
+    if not v:
+        return v
+
+    p = Path(v).expanduser()
+    if p.is_absolute():
+        return str(p)
+
+    return str((_repo_root() / p).resolve())
+
+
+def _maybe_resolve_local_path_or_keep_id(raw: str) -> str:
+    """For settings that may be a local path OR a HF repo id.
+
+    If it looks like an existing local path (absolute or repo-relative), return its
+    absolute resolved path; otherwise keep the original string (treat as repo id).
+    """
+
+    v = os.path.expandvars(str(raw)).strip()
+    if not v:
+        return v
+
+    p = Path(v).expanduser()
+    if p.is_absolute():
+        return str(p) if p.exists() else v
+
+    candidate = _repo_root() / p
+    return str(candidate.resolve()) if candidate.exists() else v
 
 
 def _default_device() -> str:
@@ -218,6 +257,37 @@ class Settings(BaseSettings):
 
     # 3D Generation Settings
     gaussian_num_points: int = 100000  # 高斯球数量
+
+    # -------------------- Path normalization --------------------
+    @field_validator(
+        "artifact_base_dir",
+        "model_base_path",
+        "birefnet_model",
+        "rmbg_model",
+        "lgm_model",
+        "lgm_root",
+        "lgm_checkpoint",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_repo_relative_paths(cls, v):
+        if v is None:
+            return v
+        if isinstance(v, str):
+            return _resolve_repo_relative_path(v)
+        return v
+
+    @field_validator("zero123_model", mode="before")
+    @classmethod
+    def _normalize_zero123_model(cls, v):
+        if v is None:
+            return v
+        if isinstance(v, str):
+            # Support either:
+            # - local path (absolute or repo-relative)
+            # - HF repo id (e.g., sudo-ai/zero123plus-v1.2)
+            return _maybe_resolve_local_path_or_keep_id(v)
+        return v
     gaussian_output_format: str = "ply"  # ply / splat
 
     # Performance

@@ -9,11 +9,10 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $serverDir = Join-Path $repoRoot "server"
 
-# Prefer the standalone Python install (more predictable than conda base on many Windows setups).
-$preferredPython = "C:\Users\destiny\AppData\Local\Programs\Python\Python39\python.exe"
-if (Test-Path $preferredPython) {
-    $pythonExe = $preferredPython
-} else {
+# Prefer explicit override, otherwise use the active python on PATH.
+# This keeps the script portable across machines.
+$pythonExe = $env:PYTHON_EXE
+if (-not $pythonExe) {
     $pythonExe = "python"
 }
 

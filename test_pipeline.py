@@ -18,7 +18,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--image",
         type=str,
-        default="E:/ruanchaung/RealityLink/models/lgm/LGM-main/data_test/catstatue_rgba.png",
+        default=str(Path("models") / "lgm" / "LGM-main" / "data_test" / "catstatue_rgba.png"),
         help="Input image file path (png/jpg).",
     )
     parser.add_argument(
@@ -30,7 +30,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--out-dir",
         type=str,
-        default="E:/ruanchaung/RealityLink",
+        default="outputs",
         help="Directory to write outputs (downloaded PLY and optional intermediates).",
     )
     parser.add_argument(

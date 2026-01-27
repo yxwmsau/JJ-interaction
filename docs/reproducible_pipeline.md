@@ -1,4 +1,4 @@
-# 云端单环境部署步骤（照抄即可）：BiRefNet → Zero123++ → LGM（输出 PLY）
+# 云端单环境部署步骤：BiRefNet → Zero123++ → LGM（输出 PLY）
 
 下面以 Windows（PowerShell）为主，按顺序一步一步执行即可
 
@@ -50,7 +50,7 @@ cl
 ```powershell
 where nvcc
 nvcc --version
-```
+`` 
 
 ### 2.2 方案 B：仅在 conda 环境中提供 nvcc（不改系统）
 
@@ -138,6 +138,8 @@ huggingface-cli download ashawkey/LGM model_fp16_fixrot.safetensors --local-dir 
 ## 9. 生成服务端配置并启动
 
 ```powershell
+# 说明：这个脚本会按“你本机的仓库所在目录”生成 server/.env（机器相关的绝对路径）。
+# 不要从别人机器拷贝 server/.env；每台机器都应自己运行一次。
 powershell -ExecutionPolicy Bypass -File .\scripts\gen_local_env.ps1
 
 cd .\server
