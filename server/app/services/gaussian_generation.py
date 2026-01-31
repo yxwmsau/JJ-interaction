@@ -158,14 +158,36 @@ class GaussianGenerationService:
         logger.info(f"Running LGM infer_from_views (subprocess): cwd={lgm_root}")
         logger.debug("Command: " + " ".join(cmd))
 
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(lgm_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ},
-        )
-        stdout, _ = await proc.communicate()
+        # Windows Compatibility: asyncio.create_subprocess_exec/shell can be tricky on Windows (Proactor vs Selector loop).
+        # We use strict list splitting for args.
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                cmd[0], *cmd[1:],
+                cwd=str(lgm_root),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env={**os.environ},
+            )
+            stdout, _ = await proc.communicate()
+        except NotImplementedError:
+            # Fallback for Windows ProactorEventLoop issues or other loop types
+            import subprocess
+            logger.warning("asyncio.subprocess failed, falling back to sync subprocess.run (might block)")
+            
+            def run_sync():
+                return subprocess.run(
+                    cmd,
+                    cwd=str(lgm_root),
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ},
+                    check=False
+                )
+            
+            # Offload to thread to avoid blocking main loop too much
+            result = await asyncio.to_thread(run_sync)
+            stdout = result.stdout.encode('utf-8') + result.stderr.encode('utf-8')
+            proc = type('obj', (object,), {'returncode': result.returncode})()
         if stdout:
             logger.info(stdout.decode(errors="ignore")[-8000:])
         if proc.returncode != 0:

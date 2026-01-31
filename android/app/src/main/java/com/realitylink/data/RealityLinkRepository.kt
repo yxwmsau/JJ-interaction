@@ -21,7 +21,12 @@ interface RealityLinkRepository {
 
     suspend fun removeBackground(image: MultipartBody.Part): Result<ByteArray>
 
-    suspend fun reconstructPipeline(image: MultipartBody.Part): Result<ReconstructionResponse>
+    suspend fun reconstructPipeline(
+        image: MultipartBody.Part,
+        width: RequestBody? = null,
+        height: RequestBody? = null,
+        length: RequestBody? = null
+    ): Result<ReconstructionResponse>
 }
 
 class RealRealityLinkRepository(
@@ -71,9 +76,14 @@ class RealRealityLinkRepository(
         }
     }
 
-    override suspend fun reconstructPipeline(image: MultipartBody.Part): Result<ReconstructionResponse> {
+    override suspend fun reconstructPipeline(
+        image: MultipartBody.Part,
+        width: RequestBody?,
+        height: RequestBody?,
+        length: RequestBody?
+    ): Result<ReconstructionResponse> {
         return runCatching {
-            val resp = api.reconstructPipeline(image)
+            val resp = api.reconstructPipeline(image, width, height, length)
             if (!resp.isSuccessful || resp.body() == null) {
                 throw IllegalStateException("HTTP ${resp.code()}")
             }
@@ -159,7 +169,12 @@ class FakeRealityLinkRepository : RealityLinkRepository {
         return Result.success(ByteArray(0))
     }
 
-    override suspend fun reconstructPipeline(image: MultipartBody.Part): Result<ReconstructionResponse> {
+    override suspend fun reconstructPipeline(
+        image: MultipartBody.Part,
+        width: RequestBody?,
+        height: RequestBody?,
+        length: RequestBody?
+    ): Result<ReconstructionResponse> {
         return Result.success(
             ReconstructionResponse(
                 taskId = "fake_task",

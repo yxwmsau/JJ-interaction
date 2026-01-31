@@ -86,6 +86,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         # Allow fields like model_base_path / model_url without warnings.
         protected_namespaces=(),
+        # Allow extra fields in .env (e.g. HF_HOME, HF_ENDPOINT) that are consumed by libraries directly
+        extra="ignore",
     )
 
     # Server

@@ -41,7 +41,10 @@ interface RealityLinkApi {
     @Multipart
     @POST("api/v1/reconstruction/pipeline")
     suspend fun reconstructPipeline(
-        @Part image: MultipartBody.Part
+        @Part image: MultipartBody.Part,
+        @Part("width") width: RequestBody? = null,
+        @Part("height") height: RequestBody? = null,
+        @Part("length") length: RequestBody? = null
     ): Response<ReconstructionResponse>
 
     /**

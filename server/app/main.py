@@ -12,6 +12,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi import Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from loguru import logger
 import sys
 
@@ -93,6 +95,11 @@ app.include_router(health.router, prefix="/api/v1", tags=["Health"])
 app.include_router(retrieval.router, prefix="/api/v1/retrieval", tags=["Phase 1: Retrieval"])
 app.include_router(reconstruction.router, prefix="/api/v1/reconstruction", tags=["Phase 2: 3D Reconstruction"])
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Phase 4: Agent"])
+
+# Mount outputs for static access (e.g. for AR models)
+outputs_dir = Path(settings.model_base_path) / "outputs"
+outputs_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/outputs", StaticFiles(directory=str(outputs_dir)), name="outputs")
 
 
 @app.get("/favicon.ico", include_in_schema=False)

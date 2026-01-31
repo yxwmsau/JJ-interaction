@@ -7,13 +7,14 @@ Phase 2: Instant 3D Reconstruction Router
 - Zero123++ v1.2: 多视角幻觉生成
 - LGM: 3D高斯模型生成
 """
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
-from typing import Optional
+from typing import Optional, Dict
 from loguru import logger
 import io
 import time
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -38,6 +39,7 @@ class ReconstructionResponse(BaseModel):
     model_url: Optional[str] = None
     preview_url: Optional[str] = None
     processing_time_ms: Optional[int] = None
+    dimensions: Optional[Dict[str, Optional[str]]] = None
 
 
 class PipelineStatusResponse(BaseModel):
@@ -189,11 +191,15 @@ async def generate_3dgs(
 @router.post("/pipeline", response_model=ReconstructionResponse)
 async def full_pipeline(
     image: UploadFile = File(..., description="原始商品图片"),
+    width: Optional[str] = Form(None, description="Physical width"),
+    height: Optional[str] = Form(None, description="Physical height"),
+    length: Optional[str] = Form(None, description="Physical length/depth"),
 ):
     """
     完整3D重构流水线
 
     一键完成: 去背 -> 多视角生成 -> 3DGS生成
+    同时接收商品尺寸信息，用于AR真实比例展示。
 
     总耗时: ~8s (云端GPU)
     输出: 可直接用于AR渲染的.ply文件
@@ -207,32 +213,51 @@ async def full_pipeline(
 
     image_bytes = await image.read()
     task_id = f"pipe_{uuid4().hex[:12]}"
+    
+    # Ensure output directory exists
+    output_root = Path(settings.model_base_path) / "outputs" / task_id
+    output_root.mkdir(parents=True, exist_ok=True)
+
+    # Save dimensions metadata
+    dimensions = {
+        "width": width, 
+        "height": height, 
+        "length": length
+    }
+    (output_root / "dimensions.json").write_text(json.dumps(dimensions))
 
     # 1) Background removal
     bg_service = get_background_removal_service()
     rgba_bytes = await bg_service.remove_background(image_bytes)
 
-    # 2) Multi-view generation (optional for now, but we still run it to form a real chain)
+    # 2) Multi-view generation
     mv_service = get_multiview_service()
+    # Zero123++ needs RGBA
     mv_images = await mv_service.generate_views(rgba_bytes, num_views=6)
 
     # Save multiview images for debugging/inspection
-    mv_dir = Path(settings.model_base_path) / "outputs" / task_id / "multiview"
+    mv_dir = output_root / "multiview"
     mv_dir.mkdir(parents=True, exist_ok=True)
     for idx, b in enumerate(mv_images):
         (mv_dir / f"view_{idx:02d}.png").write_bytes(b)
 
-    # 3) Gaussian generation (LGM-main currently accepts single image path; use first view)
+    # 3) Gaussian generation
     gs_service = get_gaussian_service()
     await gs_service.generate_gaussians(mv_images, output_format="ply", task_id=task_id)
 
     processing_time = int((time.time() - start_time) * 1000)
+    
+    # Use static URL slightly preferable for file downloads if mounted, 
+    # but we will stick to the download endpoint which is safer/dynamic.
+    # We can also expose the metadata via a new endpoint or just return it here.
+    
     return ReconstructionResponse(
         task_id=task_id,
         status="completed",
         model_url=f"/api/v1/reconstruction/download/{task_id}?format=ply",
         preview_url=None,
         processing_time_ms=processing_time,
+        dimensions=dimensions
     )
 
 

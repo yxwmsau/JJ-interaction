@@ -697,11 +697,28 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                                                 Text("尺寸：未解析（可后续从商品参数/详情页抽取）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                             if (!url.isNullOrBlank()) {
-                                                Text(
-                                                    "打开链接",
-                                                    fontSize = 12.sp,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text(
+                                                        "打开链接",
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                    // TEST: Manual jump related code
+                                                    Text(
+                                                        "去建模",
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.tertiary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.clickable {
+                                                            // For testing: we can't easily download the URL to a Uri here without more logic.
+                                                            // So we just jump to Phase 2 and let user pick or paste.
+                                                            // In a real app we would download `imageUrl` to a cache file and pass the URI.
+                                                            
+                                                            // Placeholder toast or navigation
+                                                            android.widget.Toast.makeText(context, "请在Phase 2手动选择此图片", android.widget.Toast.LENGTH_SHORT).show()
+                                                        } 
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -721,6 +738,12 @@ fun ThreeDReconstructionScreen(onBack: () -> Unit) {
     val vm: ReconstructionViewModel = viewModel()
     val state by vm.state.collectAsState()
     val context = LocalContext.current
+    
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri -> vm.selectImage(uri) }
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -740,64 +763,122 @@ fun ThreeDReconstructionScreen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text(
-                "按流程图做 Stepper。默认走本地占位逻辑，不依赖 server 部署。",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            // Stepper
-            state.steps.forEach { step ->
-                ReconstructionStepCard(
-                    step = step,
-                    isActive = step.id == state.activeStep,
-                )
+            // Inputs: Image + Dimensions
+            Card(modifier = Modifier.fillMaxWidth()) {
+                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                     Text("1. 上传商品图片 & 真实尺寸", fontWeight = FontWeight.SemiBold)
+                     
+                     OutlinedButton(
+                        onClick = { pickImageLauncher.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                     ) {
+                         Icon(Icons.Default.Add, null)
+                         Spacer(modifier = Modifier.width(8.dp))
+                         Text(if (state.imageUri == null) "选择图片" else "更换图片")
+                     }
+                     
+                     if (state.imageUri != null) {
+                         AsyncImage(
+                             model = state.imageUri,
+                             contentDescription = null,
+                             modifier = Modifier.height(150.dp).fillMaxWidth()
+                         )
+                     }
+                     
+                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                         OutlinedTextField(
+                             value = state.width,
+                             onValueChange = { vm.updateDimensions(it, state.height, state.length) },
+                             label = { Text("宽 (cm)") },
+                             modifier = Modifier.weight(1f),
+                             singleLine = true
+                         )
+                         OutlinedTextField(
+                             value = state.height,
+                             onValueChange = { vm.updateDimensions(state.width, it, state.length) },
+                             label = { Text("高 (cm)") },
+                             modifier = Modifier.weight(1f),
+                             singleLine = true
+                         )
+                         OutlinedTextField(
+                             value = state.length,
+                             onValueChange = { vm.updateDimensions(state.width, state.height, it) },
+                             label = { Text("长 (cm)") },
+                             modifier = Modifier.weight(1f),
+                             singleLine = true
+                         )
+                     }
+                 }
             }
 
-            // 运行信息
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("当前步骤：${titleOf(state.activeStep)}", fontWeight = FontWeight.SemiBold)
-                    Text("taskId：${state.taskId ?: "-"}", fontSize = 12.sp)
-                    Text("本地模型：${state.localModelPath ?: "-"}", fontSize = 12.sp)
-                }
+            // Status Stepper
+            Card(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                 LazyColumn(modifier = Modifier.padding(12.dp)) {
+                    item {
+                        state.steps.forEach { step ->
+                            ReconstructionStepCard(
+                                step = step,
+                                isActive = step.id == state.activeStep,
+                            )
+                        }
+                    }
+                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            // 操作按钮
+            // Action Buttons
+            val isRunning = state.steps.any { it.status == StepStatus.Running }
             Button(
                 onClick = {
-                    when (state.activeStep) {
-                        ReconstructionStepId.PickImage -> vm.selectImage()
-                        ReconstructionStepId.RemoveBackground -> vm.runRemoveBackground()
-                        ReconstructionStepId.GenerateMultiview -> vm.runGenerateMultiview()
-                        ReconstructionStepId.Generate3D -> vm.runGenerate3D()
-                        ReconstructionStepId.DownloadModel -> vm.runDownloadModel()
-                        ReconstructionStepId.OpenAR -> {
-                            vm.markOpenARReady()
-                            context.startActivity(Intent(context, ARViewActivity::class.java))
+                    when {
+                        state.activeStep == ReconstructionStepId.PickImage && state.imageUri == null -> {
+                            pickImageLauncher.launch("image/*")
+                        }
+                        state.activeStep == ReconstructionStepId.DownloadModel -> {
+                             vm.runDownloadModel()
+                        }
+                        state.activeStep == ReconstructionStepId.OpenAR -> {
+                             vm.markOpenARReady()
+                             context.startActivity(Intent(context, ARViewActivity::class.java))
+                        }
+                        state.imageUri != null -> { 
+                             // Default to start pipeline if we have image but not in the above states
+                             vm.runFullPipeline(context)
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.PlayArrow, null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(actionLabel(state.activeStep))
-            }
-
-            OutlinedButton(
-                onClick = { context.startActivity(Intent(context, ARViewActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = true
+                enabled = !isRunning
             ) {
-                Icon(Icons.Default.ArrowForward, null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("跳过流程，直接进入 AR")
+                 if (isRunning) {
+                     NativeLoadingIndicator()
+                     Spacer(modifier = Modifier.width(8.dp))
+                     Text("处理中...")
+                 } else if (state.activeStep == ReconstructionStepId.PickImage && state.imageUri == null) {
+                     Icon(Icons.Default.Add, null)
+                     Spacer(modifier = Modifier.width(8.dp))
+                     Text("选择图片")
+                 } else if (state.activeStep == ReconstructionStepId.DownloadModel) {
+                     Icon(Icons.Default.KeyboardArrowDown, null)
+                     Spacer(modifier = Modifier.width(8.dp))
+                     Text("下载模型")
+                 } else if (state.activeStep == ReconstructionStepId.OpenAR) {
+                     Icon(Icons.Default.PlayArrow, null)
+                     Spacer(modifier = Modifier.width(8.dp))
+                     Text("进入 AR View")
+                 } else {
+                     Icon(Icons.Default.Refresh, null)
+                     Spacer(modifier = Modifier.width(8.dp))
+                     Text("开始生成 (服务端全流程)")
+                 }
+            }
+            
+            if (state.taskId != null) {
+                Text(
+                    text = "Task ID: ${state.taskId}", 
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
             }
         }
     }

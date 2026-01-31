@@ -97,11 +97,24 @@ async def test_pipeline(args: argparse.Namespace):
         try:
             with open(test_image, "rb") as f:
                 files = {"image": f}
-                resp = await client.post(f"{server_url}/api/v1/reconstruction/pipeline", files=files, timeout=1800.0)
+                # Send dimensions as form data
+                data = {
+                    "width": "10.0", 
+                    "height": "20.0", 
+                    "length": "5.0"
+                }
+                resp = await client.post(
+                    f"{server_url}/api/v1/reconstruction/pipeline", 
+                    files=files, 
+                    data=data,
+                    timeout=1800.0
+                )
             print(f"  Status: {resp.status_code}")
             if resp.status_code == 200:
                 result = resp.json()
                 print(f"  Result:")
+                if "dimensions" in result:
+                    print(f"    dimensions: {result['dimensions']}")
                 print(f"    task_id: {result.get('task_id')}")
                 print(f"    status: {result.get('status')}")
                 print(f"    model_url: {result.get('model_url')}")
