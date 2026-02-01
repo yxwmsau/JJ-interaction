@@ -2,17 +2,22 @@
 
 **基于检索增强与端侧3D重构的混合现实导购智能体**
 
+[![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)](https://fastapi.tiangolo.com/)
+[![Android](https://img.shields.io/badge/Android-API%2026+-brightgreen.svg)](https://developer.android.com/)
+[![CUDA](https://img.shields.io/badge/CUDA-11.8+-orange.svg)](https://developer.nvidia.com/cuda-toolkit)
+
 ## 项目概述
 
 RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智能体的系统级解决方案。
 
 ### 核心特性
 
-- **意图感知**: 通过VLM理解用户模糊的空间意图
-- **检索增强**: 检索真实存在的商品SKU，避免AI幻觉
-- **瞬时3D重构**: 利用Feed-Forward Image-to-3D技术将2D商品图实时"升维"
-- **高保真渲染**: 使用3D Gaussian Splatting在移动端实现高帧率渲染
-- **自动化购买**: 通过GUI Agent自动跨APP完成比价与下单
+- **🔍 意图感知**: 通过VLM理解用户模糊的空间意图
+- **🛒 检索增强**: 检索真实存在的商品SKU（SerpAPI/淘宝/京东）
+- **🎨 瞬时3D重构**: BiRefNet去背 → Zero123++多视角 → LGM生成3DGS
+- **📱 高保真渲染**: 使用3D Gaussian Splatting在移动端实现高帧率渲染
+- **🤖 自动化购买**: 通过GUI Agent自动跨APP完成比价与下单
 
 ## 系统架构
 
@@ -37,33 +42,34 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 
 ---
 
-## 实现状态 (请仔细阅读)
+## 实现状态
 
-### 已完成 ✅
+### 核心功能 ✅
 
 | 模块 | 文件 | 说明 |
 |------|------|------|
-| VLM环境分析 | `vlm_service.py` | Qwen2-VL-2B，在Mac MPS上测试通过 |
-| 背景移除 | `background_removal.py` | BiRefNet，在Mac MPS上测试通过 |
-| 深度估计 | `depth_estimation.py` | Depth Anything，在Mac MPS上测试通过 |
-| ADB控制器 | `agent_service.py` | tap/swipe/input/launch_app 已实现 |
-| API路由 | `routers/*.py` | FastAPI接口定义完成 |
-| Android框架 | `android/` | Kotlin + NDK结构搭建完成 |
+| VLM环境分析 | `vlm_service.py` | 支持外部 LLM API (OpenAI/Claude 兼容) |
+| 背景移除 | `background_removal.py` | BiRefNet，GPU/MPS 均可 |
+| 多视角生成 | `multiview_generation.py` | Zero123++ v1.2，Windows CUDA ✅ |
+| 3DGS生成 | `gaussian_generation.py` | LGM 子进程调用，输出真实 `.ply` ✅ |
+| 商品检索 | `product_search.py` | SerpAPI / 淘宝 / 京东 多平台检索 ✅ |
+| 完整重构流水线 | `reconstruction.py` | `/pipeline` 一键完成去背→多视角→3DGS ✅ |
+| Android 界面 | `MainActivity.kt` | 意图检索 + 3D重构 + AR入口 ✅ |
+| 尺寸传输 | `ReconstructionViewModel.kt` | 图片+尺寸一并上传服务端 ✅ |
+| Android 3D重构界面 | `ReconstructionViewModel.kt` | 支持图片选择、尺寸输入、手动分步控制 |
 
-### 未完成 ❌
+### 待完善 ⚠️
 
-| 模块 | 文件 | 现状 | 原因 |
+| 模块 | 文件 | 现状 | 说明 |
 |------|------|------|------|
-| **多视角生成** | `multiview_generation.py` | ✅ Windows CUDA 已跑通 | 使用 diffusers custom pipeline 加载 Zero123++（`inference.py`） |
-| **3DGS生成** | `gaussian_generation.py` | ✅ Windows CUDA 已跑通 | server 侧子进程调用 `models/lgm/LGM-main` 生成真实 PLY |
-| **视觉定位** | `agent_service.py` | **返回固定坐标** | GLM-4V grounding未集成，见下文详解 |
-| **商品检索** | `retrieval.py` | Mock数据 | 需要对接电商API |
-| **AR渲染** | `android/cpp/` | 头文件占位 | 需要完整Vulkan实现 |  
+| **视觉定位** | `agent_service.py` | 返回固定坐标 | GLM-4V grounding待集成 |
+| **AR渲染** | `android/cpp/` | 框架占位 | 需完整Vulkan 3DGS渲染器 |
 
-###### https://github.com/endlessbh/AR_test
+> 📦 AR渲染参考实现：https://github.com/endlessbh/AR_test
+
 ---
 
-## 重要：运行环境（本机测试 vs 云端部署）
+## 运行环境配置
 
 当前这套集成支持两种运行方式：
 
@@ -90,6 +96,8 @@ python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
+> **端口统一说明**：项目所有配置已统一使用 **8000** 端口。
+
 如果你在 Windows 上遇到“工作目录不一致导致 `ModuleNotFoundError: No module named 'app'` / 代理影响本地请求”等问题，推荐用仓库脚本启动：
 
 ```powershell
@@ -115,88 +123,90 @@ python test_pipeline.py --image path\to\input.jpg --out-dir outputs --save-rmbg
 
 ---
 
-## 未完成模块详解
+## 技术细节
 
-### 1. LGM 3D高斯生成 (gaussian_generation.py)
+### 3D重构流水线 (已完成 ✅)
 
-**现状**: ✅ Windows CUDA 已跑通并输出真实 `.ply`。
+完整流程：`商品图片` → `BiRefNet去背` → `Zero123++多视角` → `LGM生成3DGS` → `.ply文件`
 
-实现说明：
 - server 侧通过子进程调用 `models/lgm/LGM-main/infer_from_views.py`
 - 输入：Zero123++ 生成的多视角图（默认取 4 张喂给 LGM）
 - 输出：`models/outputs/<task_id>/<task_id>.ply`
 
-如果你的机器跑不起来，优先按 [docs/reproducible_pipeline.md](docs/reproducible_pipeline.md) 排查（重点是安装/编译 `diff-gaussian-rasterization-main`）。
+如果编译遇到问题，请参考 [docs/reproducible_pipeline.md](docs/reproducible_pipeline.md)（重点是安装/编译 `diff-gaussian-rasterization-main`）。
 
 ---
 
-### 2. GUI Agent视觉定位 (agent_service.py)
+### GUI Agent视觉定位 (待完善 ⚠️)
 
-**现状**: 第267行返回固定坐标
+**现状**: 返回固定坐标
 ```python
-# 当前代码 (占位符)
 async def _find_element(self, screenshot, element_description):
-    return (540, 100)  # 写死的坐标!
+    return (540, 100)  # 占位符
 ```
 
-**为什么没实现**:
+**待实现**:
 - 视觉定位(Visual Grounding)需要VLM理解"搜索框在哪"并输出坐标
 - GLM-4V支持此功能，但需要特定的prompt格式
 - AutoGLM的phone_agent库我没有成功安装（依赖问题）
 
 **如何修复**:
 ```python
-# 需要的实现 (示例)
+# 期望实现
 async def _find_element(self, screenshot, element_description):
     image = Image.open(io.BytesIO(screenshot))
     prompt = f"请找到图中的{element_description}，返回其中心坐标(x,y)"
-
-    # 使用GLM-4V
     response = glm4v_model.chat(image, prompt)
-    # 解析返回的坐标
     x, y = parse_coordinates(response)
     return (x, y)
 ```
 
-**我现在能改吗**:
-- 可以写代码，但GLM-4V的grounding prompt格式需要实验确定
-- 建议在有GPU的环境下调试
-
----
-
-### 3. Zero123++ 多视角生成 (multiview_generation.py)
-
-**现状**: ✅ Windows CUDA 已跑通。
-
-注意：必须用包含 `inference.py` 的 HuggingFace repo（例如 `sudo-ai/zero123plus-v1.2`），否则会缺自定义 pipeline 并加载失败。
+- 需要实验确定 GLM-4V 的 grounding prompt 格式
+- 建议在有 GPU 的环境下调试
 
 ---
 
 ## 项目结构
 
 ```
-3d_ar_agent/
+RealityLink/
 ├── server/                     # 云端服务 (FastAPI)
 │   ├── app/
 │   │   ├── main.py            # 应用入口
 │   │   ├── config.py          # 配置 (模型路径等)
 │   │   ├── routers/           # API路由
 │   │   │   ├── retrieval.py   # Phase 1: 意图分析 ✅
-│   │   │   ├── reconstruction.py  # Phase 2: 3D重构 (部分✅)
-│   │   │   └── agent.py       # Phase 4: Agent ❌
+│   │   │   ├── reconstruction.py  # Phase 2: 3D重构 ✅
+│   │   │   └── agent.py       # Phase 4: Agent ⚠️
 │   │   └── services/          # 业务逻辑
 │   │       ├── vlm_service.py         # ✅ 完整实现
-│   │       ├── background_removal.py  # ✅ 完整实现
-│   │       ├── depth_estimation.py    # ✅ 完整实现
-│   │       ├── multiview_generation.py # ✅ Windows CUDA 已跑通
-│   │       ├── gaussian_generation.py  # ✅ Windows CUDA 已跑通
-│   │       └── agent_service.py        # ❌ 视觉定位未实现
+│   │       ├── background_removal.py  # ✅ BiRefNet
+│   │       ├── multiview_generation.py # ✅ Zero123++
+│   │       ├── gaussian_generation.py  # ✅ LGM
+│   │       ├── product_search.py       # ✅ 多平台商品检索
+│   │       ├── phase1_orchestrator.py  # ✅ Phase1流程编排
+│   │       └── agent_service.py        # ⚠️ 视觉定位待实现
 │   └── requirements.txt
 │
-├── android/                    # Android客户端 (框架)
+├── android/                    # Android客户端
+│   ├── app/src/main/java/com/realitylink/
+│   │   ├── MainActivity.kt          # 主界面 ✅
+│   │   ├── ui/
+│   │   │   ├── IntentPerceptionViewModel.kt  # Phase1 ✅
+│   │   │   └── ReconstructionViewModel.kt    # Phase2 ✅
+│   │   ├── ar/
+│   │   │   └── ARViewActivity.kt     # AR视图 ✅
+│   │   └── network/
+│   │       └── ApiClient.kt          # API客户端 ✅
+│   └── cpp/                    # Native渲染 (待完善)
+│
 ├── models/                     # AI模型 (需下载)
-├── scripts/setup_models.sh     # 模型下载脚本
+├── scripts/                    # 部署脚本
+│   ├── run_server.ps1          # Windows启动脚本
+│   └── setup_models.sh         # 模型下载脚本
 └── docs/                       # 技术文档
+    ├── reproducible_pipeline.md  # 本地部署指南
+    └── ar_troubleshooting.md     # AR故障排查
 ```
 
 ---
@@ -235,24 +245,34 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/analyze" \
   -F "image=@room.jpg" \
   -F "voice_command=这里放个落地灯"
 
-# 3DGS 生成（真实 PLY ✅）
+# 3DGS 生成（真实 PLY ✅，支持尺寸参数）
 curl -X POST "http://localhost:8000/api/v1/reconstruction/pipeline" \
-   -F "image=@test.jpg"
+   -F "image=@test.jpg" \
+   -F "width=30" \
+   -F "height=50" \
+   -F "length=20"
+
+# 商品检索
+curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
+   -H "Content-Type: application/json" \
+   -d '{"query": "北欧风落地灯", "limit": 5}'
 ```
 
 ---
 
 ## 模型清单
 
-| 模型 | 大小 | 用途 | 下载源 |
-|------|------|------|--------|
-| BiRefNet | 424MB | 背景移除 | HuggingFace |
-| Depth Anything | 95MB | 深度估计 | HuggingFace |
-| Qwen2-VL-2B | 4.1GB | VLM意图理解 | HuggingFace |
-| Zero123++ | 5.2GB | 多视角生成 | HuggingFace |
-| LGM | 4.7GB | 3DGS生成 | HuggingFace |
-| GLM-4V-9B | 18GB | GUI Agent | ModelScope |
-| MiniCPM-V | 15GB | VLM备选 | ModelScope |
+| 模型 | 大小 | 用途 | 必需 |
+|------|------|------|:----:|
+| BiRefNet | 424MB | 背景移除 | ✅ |
+| Zero123++ | 5.2GB | 多视角生成 | ✅ |
+| LGM | 4.7GB | 3DGS生成 | ✅ |
+| Depth Anything | 95MB | 深度估计 | ⚪ |
+| GLM-4V-9B | 18GB | GUI Agent | ⚪ |
+
+> **外部 API 依赖**：
+> - 商品检索：推荐配置 `SERPAPI_API_KEY`
+> - VLM 分析：推荐配置 `LLM_BASE_URL` / `LLM_API_KEY` (OpenAI 兼容)
 
 ---
 
@@ -372,6 +392,8 @@ private const val BASE_URL = "http://10.0.2.2:8000/"  // 默认值
   - Mac/Linux 查看IP: `ifconfig`
 - **真机访问云服务器**: `http://你的服务器IP:8000/`
 
+> **当前配置**：项目默认配置为真机调试模式，BASE_URL 已设置为局域网 IP。如需切换回模拟器，请修改 `ApiClient.kt` 中的 `BASE_URL`。
+
 ---
 
 #### 8. 常用开发操作
@@ -392,11 +414,12 @@ private const val BASE_URL = "http://10.0.2.2:8000/"  // 默认值
 | 模块 | 状态 | 说明 |
 |------|------|------|
 | 主界面 | ✅ | 四大功能模块展示 |
-| Phase 1 界面 | ✅ | 意图感知与检索占位 |
-| Phase 2 界面 | ✅ | 3D重构流程展示 |
+| Phase 1 界面 | ✅ | VLM分析 + 商品检索（SerpAPI真实数据）|
+| Phase 2 界面 | ✅ | 图片选择 + 尺寸输入 + 分步手动控制 |
 | Phase 3 界面 | ✅ | AR渲染提示页面 |
 | Phase 4 界面 | ✅ | Agent执行界面 |
-| 网络请求 | 🔄 | 需启动云端服务 |
+| 网络请求 | ✅ | 已对接后端完整流程 |
+| 服务端 3D 生成 | ✅ | 去背→多视角→LGM 全流程 |
 | ARCore 渲染 | ❌ | 待实现 Vulkan 渲染 |
 | 3DGS 显示 | ❌ | 待实现 C++ 渲染器 |
 
@@ -479,33 +502,34 @@ A: 如果真机上启动 AR 出现黑屏，按以下步骤排查：
 
 ## 后续开发建议
 
-1. **优先完成LGM集成** - 这是3D重构的核心
-   - 克隆LGM仓库，研究其inference代码
-   - 在CUDA服务器上测试
+1. ~~**优先完成LGM集成**~~ ✅ 已完成
+   - 服务端已实现完整 BiRefNet → Zero123++ → LGM 流水线
 
-2. **完成视觉定位** - Agent的关键能力
+2. ~~**对接电商API**~~ ✅ 已完成
+   - 支持 SerpAPI (Google Shopping)、淘宝、京东多平台
+   - 自动从标题提取商品尺寸
+
+3. **完成视觉定位** - Agent的关键能力
    - 测试GLM-4V的grounding能力
    - 确定有效的prompt格式
 
-3. **对接电商API** - 实现真实商品检索
-   - 淘宝开放平台 / 京东联盟API
-
 4. **完善Android端** - 实现AR渲染
    - Vulkan 3DGS渲染器
-   - ARCore集成
+   - 加载服务端生成的 `.ply` 文件并在 AR 场景中展示
 
 ---
 
 ## 硬件要求
 
-**云端服务器**:
-- NVIDIA GPU (24GB+ VRAM) - RTX 4090 / A100
-- CUDA 12.0+
-- 64GB+ RAM
-
-**测试环境** (本项目开发环境):
-- Mac M1/M2/M3 (MPS后端)
-- 部分功能可用，3D重构相关功能需要CUDA
+| 环境 | 配置 | 说明 |
+|------|------|------|
+| **云端服务器** | NVIDIA GPU (12GB+ VRAM) | RTX 3080/4070 及以上 |
+| | CUDA 11.8+ | 需编译 diff-gaussian-rasterization |
+| | 32GB+ RAM | 模型加载需要 |
+| **本地开发** | Windows + CUDA | 3D重构全流程已验证 |
+| | Mac M1/M2/M3 | 部分功能可用（MPS后端） |
+| **Android设备** | Android 8.0+ | 基础功能 |
+| | 支持ARCore | AR功能必需 |
 
 ---
 
@@ -518,7 +542,7 @@ MIT License
 ## 致谢
 
 - [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) - 背景移除
-- [Qwen2-VL](https://github.com/QwenLM/Qwen2-VL) - 视觉语言模型
 - [Zero123++](https://github.com/SUDO-AI-3D/zero123plus) - 多视角生成
 - [LGM](https://github.com/3DTopia/LGM) - 3D高斯生成
 - [GLM-4V](https://github.com/THUDM/GLM-4) - GUI Agent
+- [SerpAPI](https://serpapi.com/) - 商品检索
