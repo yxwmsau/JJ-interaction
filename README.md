@@ -44,26 +44,26 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 
 ## 实现状态
 
-### 核心功能 ✅
+### 已打通（按实际代码） ✅
 
-| 模块 | 文件 | 说明 |
-|------|------|------|
-| VLM环境分析 | `vlm_service.py` | 支持外部 LLM API (OpenAI/Claude 兼容) |
-| 背景移除 | `background_removal.py` | BiRefNet，GPU/MPS 均可 |
-| 多视角生成 | `multiview_generation.py` | Zero123++ v1.2，Windows CUDA ✅ |
-| 3DGS生成 | `gaussian_generation.py` | LGM 子进程调用，输出真实 `.ply` ✅ |
-| 商品检索 | `product_search.py` | SerpAPI / 淘宝 / 京东 多平台检索 ✅ |
-| 完整重构流水线 | `reconstruction.py` | `/pipeline` 一键完成去背→多视角→3DGS ✅ |
-| Android 界面 | `MainActivity.kt` | 意图检索 + 3D重构 + AR入口 ✅ |
-| 尺寸传输 | `ReconstructionViewModel.kt` | 图片+尺寸一并上传服务端 ✅ |
-| Android 3D重构界面 | `ReconstructionViewModel.kt` | 支持图片选择、尺寸输入、手动分步控制 |
+| 模块 | 关键文件 | 当前状态 |
+|------|---------|---------|
+| Phase 1: 环境分析 + 意图检索 | `routers/retrieval.py` + `services/vlm_service.py` + `services/phase1_orchestrator.py` | 已打通：`/analyze` 会走 LLM 意图分析 + 商品候选生成，并写入 artifact |
+| 商品检索多平台 | `services/product_search.py` | 已打通：支持 `official / serpapi / demo` 多策略与降级 |
+| Phase 2: 去背 | `services/background_removal.py` | 已打通：BiRefNet 实推理，返回 RGBA PNG |
+| Phase 2: 多视角 | `services/multiview_generation.py` | 已打通：Zero123++ 正常路径可用；加载失败时有 fallback 视角生成 |
+| Phase 2: 3DGS | `services/gaussian_generation.py` + `routers/reconstruction.py` | 已打通：LGM 子进程推理，输出真实 `.ply`，`/pipeline` 全链路可跑 |
+| 下载与健康检查 | `routers/reconstruction.py` + `routers/health.py` | 已打通：`/download/{task_id}`、`/api/v1/health` 可用于线上可用性检测 |
+| Android 到云端链路 | `network/RealityLinkApi.kt` + `data/RealityLinkRepository.kt` + `ui/ReconstructionViewModel.kt` | 已打通：支持上传图片+尺寸，调用 `/reconstruction/pipeline` |
 
-### 待完善 ⚠️
+### 待完善（按实际代码） ⚠️
 
-| 模块 | 文件 | 现状 | 说明 |
-|------|------|------|------|
-| **视觉定位** | `agent_service.py` | 返回固定坐标 | GLM-4V grounding待集成 |
-| **AR渲染** | `android/cpp/` | 框架占位 | 需完整Vulkan 3DGS渲染器 |
+| 模块 | 关键文件 | 现状 | 说明 |
+|------|---------|------|------|
+| Agent Router 端到端执行 | `server/app/routers/agent.py` | 部分占位 | `/execute` 当前返回 mock steps，尚未接入真实 `AgentService` |
+| Agent 视觉定位精度 | `server/app/services/agent_service.py` | 部分实现 | `_find_element` 已接入 LLM JSON grounding 逻辑，但失败回退固定坐标，且完整购买流还有多个 TODO |
+| 重构任务状态追踪 | `server/app/routers/reconstruction.py` | 占位 | `/status/{task_id}` 目前返回固定进度（TODO） |
+| Android AR 原生渲染 | `android/app/src/main/cpp/` | 框架阶段 | JNI/Native 入口已在，Vulkan 3DGS 渲染细节待补齐 |
 
 > 📦 AR渲染参考实现：https://github.com/endlessbh/AR_test
 
@@ -139,30 +139,32 @@ python test_pipeline.py --image path\to\input.jpg --out-dir outputs --save-rmbg
 
 ### GUI Agent视觉定位 (待完善 ⚠️)
 
-**现状**: 返回固定坐标
+**现状**: 已接入 LLM 视觉定位调用，但仍有失败回退与流程占位
 ```python
 async def _find_element(self, screenshot, element_description):
-    return (540, 100)  # 占位符
-```
-
-**待实现**:
-- 视觉定位(Visual Grounding)需要VLM理解"搜索框在哪"并输出坐标
-- GLM-4V支持此功能，但需要特定的prompt格式
-- AutoGLM的phone_agent库我没有成功安装（依赖问题）
-
-**如何修复**:
-```python
-# 期望实现
-async def _find_element(self, screenshot, element_description):
-    image = Image.open(io.BytesIO(screenshot))
-    prompt = f"请找到图中的{element_description}，返回其中心坐标(x,y)"
-    response = glm4v_model.chat(image, prompt)
-    x, y = parse_coordinates(response)
+    result = await llm.chat_json(prompt=prompt, image_bytes=screenshot)
+    x = int(result.get("x", 0.5) * 1080)
+    y = int(result.get("y", 0.5) * 2400)
     return (x, y)
 ```
 
-- 需要实验确定 GLM-4V 的 grounding prompt 格式
-- 建议在有 GPU 的环境下调试
+**待实现**:
+- 将 `routers/agent.py` 的 mock 流程接入真实 `AgentService.execute_purchase_flow`
+- 将屏幕分辨率从固定值改为 ADB 实时读取
+- 完成搜索按钮、商品选择、规格选择、下单按钮等 TODO 步骤
+
+**如何修复**:
+```python
+# 下一步建议
+async def _find_element(self, screenshot, element_description):
+    size = await adb_get_screen_size()  # 动态读取分辨率
+    result = await llm.chat_json(prompt=grounding_prompt, image_bytes=screenshot)
+    x = int(result["x"] * size.width)
+    y = int(result["y"] * size.height)
+    return (x, y)
+```
+
+- 建议先在固定机型上标定 prompt 和坐标映射，再扩展多分辨率机型
 
 ---
 
@@ -230,6 +232,7 @@ chmod +x scripts/setup_models.sh
 ### 3. 启动服务
 ```bash
 cd server
+cp .env.example .env
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
@@ -257,6 +260,139 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
    -H "Content-Type: application/json" \
    -d '{"query": "北欧风落地灯", "limit": 5}'
 ```
+
+---
+
+## 云端部署（推荐方案）
+
+你这个场景是**小比赛**，结论很直接：
+
+✅ **租一台 GPU 云服务器就够了**（先稳定跑通全链路，比“上来就拆微服务”更划算）。
+
+本项目包含重模型推理（BiRefNet + Zero123++ + LGM），推荐使用“单台 GPU 云主机 + FastAPI + Nginx”。
+
+### 比赛推荐方案：单机 GPU 云主机（直接可落地）
+
+适用场景：比赛 Demo、MVP、单团队维护。
+
+**推荐配置（比赛够用）**
+- GPU：NVIDIA 12GB 显存起步（建议 24GB，容错更高）
+- CPU/RAM：8 vCPU / 32GB RAM
+- 磁盘：200GB SSD（模型缓存和输出会占空间）
+- 系统：Ubuntu 22.04
+
+### 具体操作流程（一步一步照做）
+
+1. **创建服务器并开放端口**
+   - 安全组放行：`22`（SSH）、`80`、`443`、`8000`（若暂时不走 Nginx）
+   - 登录服务器后建议先更新系统
+   ```bash
+   sudo apt update && sudo apt -y upgrade
+   ```
+
+2. **安装 Python 与基础依赖**
+   ```bash
+   sudo apt install -y python3 python3-venv python3-pip git curl
+   ```
+
+3. **克隆项目并安装依赖**
+   ```bash
+   git clone https://github.com/BohanSu/RealityLink.git
+   cd RealityLink/server
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -U pip
+   pip install -r requirements.txt
+   ```
+
+4. **配置环境变量**
+   ```bash
+   cp .env.example .env
+   ```
+   编辑 `server/.env`，比赛最少要填：
+   - `LLM_BASE_URL`
+   - `LLM_API_KEY`
+   - `LLM_MODEL`
+   - `SERPAPI_API_KEY`（可选但强烈建议）
+
+5. **准备模型目录**
+   - 按仓库说明把模型放在 `RealityLink/models/`（或在 `.env` 改为你的绝对路径）
+   - 确保 Zero123++ 与 LGM 路径可用（`ZERO123_MODEL`、`LGM_*`）
+
+6. **启动后端服务（先前台验证）**
+   ```bash
+   cd /path/to/RealityLink/server
+   source .venv/bin/activate
+   uvicorn app.main:app --host 0.0.0.0 --port 8000
+   ```
+
+7. **验收接口**
+   ```bash
+   curl http://127.0.0.1:8000/api/v1/health
+   ```
+   返回 `status=healthy` 再继续。
+
+8. **改成后台常驻（systemd，推荐）**
+   新建 `/etc/systemd/system/realitylink.service`：
+   ```ini
+   [Unit]
+   Description=RealityLink FastAPI Service
+   After=network.target
+
+   [Service]
+   User=ubuntu
+   WorkingDirectory=/home/ubuntu/RealityLink/server
+   Environment="PYTHONUNBUFFERED=1"
+   ExecStart=/home/ubuntu/RealityLink/server/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   启动：
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable realitylink
+   sudo systemctl start realitylink
+   sudo systemctl status realitylink
+   ```
+
+9. **（可选但推荐）前置 Nginx + HTTPS**
+   - 将域名反代到 `127.0.0.1:8000`
+   - 用 certbot 配 TLS 证书
+
+10. **Android 连接云端**
+   - 修改 `android/app/src/main/java/com/realitylink/network/ApiClient.kt`
+   - 把 `BASE_URL` 改成你的服务器地址（推荐 HTTPS 域名）
+
+> Android 端连接云端时，将 `ApiClient.kt` 中 `BASE_URL` 改为你的云服务器地址（推荐 HTTPS 域名）。
+
+### 方案 B（扩展期）：前后端分层 + 异步任务
+
+当并发提高时建议拆分为：
+- **API 层（CPU）**：请求接入、参数校验、任务编排
+- **推理层（GPU）**：执行 BiRefNet / Zero123++ / LGM
+- **存储层**：对象存储保存中间图与 `.ply` 成果
+- **队列层**：使用 Redis + 队列做异步削峰
+
+这样做的核心收益：避免 API 被长时 GPU 推理阻塞，且可以独立横向扩展 GPU Worker。
+
+### 生产上线建议（必做）
+
+- 使用 Nginx/Caddy 做反向代理和 TLS（HTTPS）
+- 将 `allow_origins=["*"]` 改为明确白名单域名
+- API Key 放在 `.env` 或 Secret Manager，不写入仓库
+- 为 `outputs` 与模型缓存目录设置独立磁盘和定期清理策略
+- 监控至少覆盖：GPU 显存、请求耗时、任务失败率、磁盘使用率
+
+### Docker 说明
+
+仓库内提供了 `server/Dockerfile` 作为容器化基础示例。生产使用时建议补齐：
+- 模型目录挂载（避免镜像内打包超大模型）
+- 持久化输出目录挂载
+- 反向代理与 TLS
+- 日志与监控采集
 
 ---
 
