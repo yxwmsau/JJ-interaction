@@ -22,14 +22,12 @@ router = APIRouter()
 
 
 _ALLOWED_IMAGE_HOST_SUFFIXES = (
-    "serpapi.com",
-    "googleusercontent.com",
-    "gstatic.com",
-    "taobao.com",
-    "tmall.com",
-    "jd.com",
-    "360buyimg.com",
-    "alicdn.com",
+    "amazon.com",
+    "media-amazon.com",
+    "images-amazon.com",
+    "ssl-images-amazon.com",
+    "images-na.ssl-images-amazon.com",
+    "m.media-amazon.com",
 )
 
 
@@ -128,7 +126,7 @@ class ProductItem(BaseModel):
     name: str
     price: float
     image_url: str
-    source: str  # taobao / jd / etc.
+    source: str  # amazon / demo
     attributes: dict
 
 
@@ -207,9 +205,7 @@ async def search_products(req: Request, request: ProductSearchRequest):
     调用电商API或使用AutoGLM进行图像/关键词检索。
 
     支持的数据源:
-    - 淘宝开放平台
-    - 京东开放平台
-    - AutoGLM后台检索
+    - Amazon (Rainforest API)
     """
     from app.services.product_search import get_product_search_service
 
@@ -240,6 +236,8 @@ async def search_products(req: Request, request: ProductSearchRequest):
                 source=cand.platform,
                 attributes={
                     "product_url": cand.product_url,
+                    "price_currency": (cand.raw or {}).get("price", {}).get("currency") if isinstance(cand.raw, dict) else None,
+                    "price_raw": (cand.raw or {}).get("price", {}).get("raw") if isinstance(cand.raw, dict) else None,
                     "width_cm": cand.width_cm,
                     "height_cm": cand.height_cm,
                     "depth_cm": cand.depth_cm,

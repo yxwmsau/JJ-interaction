@@ -57,7 +57,7 @@ async def run_phase1_recommendation(
             intent = {}
             search_query = voice_command
 
-    # 2) Multi-platform search (best effort)
+    # 2) Amazon product search with Rainforest detail enrichment.
     searcher = get_product_search_service()
     candidates = await searcher.search(search_query, limit=candidate_limit)
 

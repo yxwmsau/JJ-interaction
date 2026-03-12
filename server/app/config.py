@@ -111,37 +111,24 @@ class Settings(BaseSettings):
     )
 
     # ==================== Product Search Providers ====================
-    # Selection: auto -> official -> serpapi -> demo
-    # Values: auto | official | serpapi | demo
-    product_search_provider: Literal["auto", "official", "serpapi", "demo"] = Field(
+    # Selection: auto -> rainforest -> demo
+    # Values: auto | rainforest | demo
+    product_search_provider: Literal["auto", "rainforest", "demo"] = Field(
         default_factory=lambda: os.getenv("PRODUCT_SEARCH_PROVIDER", "auto").lower()
         if os.getenv("PRODUCT_SEARCH_PROVIDER")
         else "auto"
     )
 
-    # Recommended for demos: SerpAPI (Google results with thumbnails)
-    serpapi_api_key: str = Field(default_factory=lambda: os.getenv("SERPAPI_API_KEY", ""))
-    product_search_timeout_s: int = Field(default_factory=lambda: int(os.getenv("PRODUCT_SEARCH_TIMEOUT_S", "20")))
-
-    # ---- Taobao/Tmall (TOP + Taobaoke) ----
-    # Gateway: https://gw.api.taobao.com/router/rest
-    taobao_gateway_url: str = Field(
-        default_factory=lambda: os.getenv("TAOBAO_GATEWAY_URL", "https://gw.api.taobao.com/router/rest")
+    # Rainforest API (Amazon Product Data API)
+    rainforest_api_key: str = Field(default_factory=lambda: os.getenv("RAINFOREST_API_KEY", ""))
+    rainforest_base_url: str = Field(
+        default_factory=lambda: os.getenv("RAINFOREST_BASE_URL", "https://api.rainforestapi.com/request")
     )
-    taobao_app_key: str = Field(default_factory=lambda: os.getenv("TAOBAO_APP_KEY", ""))
-    taobao_app_secret: str = Field(default_factory=lambda: os.getenv("TAOBAO_APP_SECRET", ""))
-    # Taobaoke requires an adzone_id to generate promotion/click URLs.
-    taobao_adzone_id: str = Field(default_factory=lambda: os.getenv("TAOBAO_ADZONE_ID", ""))
-
-    # ---- JD (JOS / Union Open Platform) ----
-    # Gateway (common): https://api.jd.com/routerjson
-    jd_gateway_url: str = Field(default_factory=lambda: os.getenv("JD_GATEWAY_URL", "https://api.jd.com/routerjson"))
-    jd_app_key: str = Field(default_factory=lambda: os.getenv("JD_APP_KEY", ""))
-    jd_app_secret: str = Field(default_factory=lambda: os.getenv("JD_APP_SECRET", ""))
-    jd_access_token: str = Field(default_factory=lambda: os.getenv("JD_ACCESS_TOKEN", ""))
-    # Optional but commonly required depending on the specific Union API permission.
-    jd_site_id: str = Field(default_factory=lambda: os.getenv("JD_SITE_ID", ""))
-    jd_position_id: str = Field(default_factory=lambda: os.getenv("JD_POSITION_ID", ""))
+    rainforest_amazon_domain: str = Field(default_factory=lambda: os.getenv("RAINFOREST_AMAZON_DOMAIN", "amazon.com"))
+    rainforest_max_detail_requests: int = Field(
+        default_factory=lambda: int(os.getenv("RAINFOREST_MAX_DETAIL_REQUESTS", "8"))
+    )
+    product_search_timeout_s: int = Field(default_factory=lambda: int(os.getenv("PRODUCT_SEARCH_TIMEOUT_S", "20")))
 
     # ==================== Artifacts for Downstream Modules ====================
     # Default is <repo>/outputs (already gitignored)
