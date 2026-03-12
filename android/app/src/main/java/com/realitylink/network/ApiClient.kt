@@ -15,8 +15,8 @@ import java.util.concurrent.TimeUnit
 object ApiClient {
 
     // 云端服务地址 - 开发环境
-    // private const val BASE_URL = "http://10.0.2.2:8000/"  // Android模拟器访问localhost
-    private const val BASE_URL = "http://192.168.1.15:8000/"  // 真机调试时使用实际IP (Current Host IP)
+    private const val BASE_URL = "http://10.0.2.2:8000/"  // Android模拟器访问宿主机 localhost
+    // private const val BASE_URL = "http://192.168.1.15:8000/"  // 真机调试时替换为宿主机当前局域网 IP
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY

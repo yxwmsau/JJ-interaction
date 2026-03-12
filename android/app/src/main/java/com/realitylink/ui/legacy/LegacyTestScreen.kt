@@ -322,6 +322,15 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    if (voiceText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "当前语音转写：$voiceText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
@@ -495,6 +504,10 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                         is IntentUiState.Success -> {
                             val data = (state as IntentUiState.Success).data
                             val structured = (data.structuredQuery as? Map<*, *>) ?: emptyMap<Any?, Any?>()
+                            val sceneUnderstanding = (structured["scene_understanding"] as? Map<*, *>) ?: emptyMap<Any?, Any?>()
+                            val followUpQuestions = (structured["follow_up_questions"] as? List<*>)
+                                ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                                ?: emptyList()
                             val candidatesAny = structured["candidates"]
                             val candidates = (candidatesAny as? List<*>)
                                 ?.mapNotNull { it as? Map<*, *> }
@@ -511,6 +524,48 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                                         "风格：${data.styleDetected}",
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                    val searchQuery = structured["search_query"]?.toString().orEmpty()
+                                    val reasoningBrief = structured["reasoning_brief"]?.toString().orEmpty()
+                                    val sceneSummary = sceneUnderstanding["scene_summary"]?.toString().orEmpty()
+                                    val targetZone = sceneUnderstanding["target_zone"]?.toString().orEmpty()
+                                    val roomType = sceneUnderstanding["room_type"]?.toString().orEmpty()
+                                    val userGoal = sceneUnderstanding["user_goal"]?.toString().orEmpty()
+                                    if (searchQuery.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            "推荐检索词：$searchQuery",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (sceneSummary.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("场景理解：$sceneSummary", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (targetZone.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("目标区域：$targetZone", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (roomType.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("房间类型：$roomType", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (userGoal.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("用户目标：$userGoal", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (reasoningBrief.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("推荐理由：$reasoningBrief", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (followUpQuestions.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            "建议补充：${followUpQuestions.joinToString("；")}",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     val artifact = structured["artifact"] as? Map<*, *>
                                     val artifactDir = artifact?.get("artifact_dir")?.toString()
                                     if (!artifactDir.isNullOrBlank()) {

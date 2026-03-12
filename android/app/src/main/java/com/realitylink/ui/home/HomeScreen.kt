@@ -81,13 +81,16 @@ fun HomeScreen(
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (!matches.isNullOrEmpty()) currentOnResult(matches[0])
             }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                if (!matches.isNullOrEmpty()) currentOnResult(matches[0])
+            }
             override fun onError(error: Int) { currentOnStop() }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         onDispose { speechRecognizer?.destroy() }
@@ -97,6 +100,8 @@ fun HomeScreen(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "描述空间和需求，例如：沙发区太空，想更温馨一点")
         }
         try {
             isListening = true
@@ -241,33 +246,45 @@ fun HomeScreen(
 
             // Voice command display / text input
             AnimatedVisibility(visible = voiceText.isNotBlank() || showTextInput) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.White.copy(alpha = 0.15f),
-                ) {
-                    OutlinedTextField(
-                        value = voiceText,
-                        onValueChange = {
-                            voiceText = it
-                            viewModel.updateVoiceCommand(it)
-                        },
-                        placeholder = {
-                            Text(
-                                "描述你的需求...",
-                                color = Color.White.copy(alpha = 0.5f),
-                            )
-                        },
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            cursorColor = Color.White,
-                        ),
-                        singleLine = true,
-                    )
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White.copy(alpha = 0.15f),
+                    ) {
+                        OutlinedTextField(
+                            value = voiceText,
+                            onValueChange = {
+                                voiceText = it
+                                viewModel.updateVoiceCommand(it)
+                            },
+                            placeholder = {
+                                Text(
+                                    "描述你的需求，例如：这个空间想更柔和，适合小户型",
+                                    color = Color.White.copy(alpha = 0.5f),
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                cursorColor = Color.White,
+                            ),
+                            singleLine = true,
+                        )
+                    }
+
+                    if (isListening || voiceText.isNotBlank()) {
+                        Text(
+                            text = if (isListening) "正在语音转文字，识别结果会实时显示，可识别后继续编辑"
+                            else "当前语音转写/需求：$voiceText",
+                            color = Color.White.copy(alpha = 0.82f),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
                 }
             }
 
@@ -302,11 +319,11 @@ fun HomeScreen(
                 // Analyze button
                 IconButton(
                     onClick = { captureAndAnalyze() },
-                    enabled = voiceText.isNotBlank(),
+                    enabled = !state.analyzeLoading,
                     modifier = Modifier
                         .size(48.dp)
                         .background(
-                            if (voiceText.isNotBlank()) MaterialTheme.colorScheme.primary
+                            if (!state.analyzeLoading) MaterialTheme.colorScheme.primary
                             else Color.White.copy(alpha = 0.15f),
                             CircleShape,
                         ),

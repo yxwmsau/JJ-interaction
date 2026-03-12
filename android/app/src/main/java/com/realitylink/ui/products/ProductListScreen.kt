@@ -91,6 +91,78 @@ fun ProductListScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
+            if (
+                state.voiceCommand.isNotBlank() ||
+                state.analysisSearchQuery.isNotBlank() ||
+                state.sceneSummary.isNotBlank() ||
+                state.reasoningBrief.isNotBlank() ||
+                state.followUpQuestions.isNotEmpty()
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (state.voiceCommand.isNotBlank()) {
+                            Text(
+                                text = "语音转写/需求：${state.voiceCommand}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (state.analysisSearchQuery.isNotBlank()) {
+                            Text(
+                                text = "推荐检索词：${state.analysisSearchQuery}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (state.sceneSummary.isNotBlank()) {
+                            Text(
+                                text = "场景理解：${state.sceneSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (state.targetZone.isNotBlank()) {
+                            Text(
+                                text = "目标区域：${state.targetZone}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (state.lightingSummary.isNotBlank()) {
+                            Text(
+                                text = "光照判断：${state.lightingSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (state.reasoningBrief.isNotBlank()) {
+                            Text(
+                                text = "推荐理由：${state.reasoningBrief}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (state.followUpQuestions.isNotEmpty()) {
+                            Text(
+                                text = "建议补充：${state.followUpQuestions.joinToString("；")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             // Search bar (expandable)
             AnimatedVisibility(visible = showSearch) {
                 Row(

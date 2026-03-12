@@ -30,22 +30,36 @@ class VLMService:
     ) -> Dict[str, Any]:
         logger.info(f"Phase1 analyze+search: {voice_command}")
 
-        # Minimal placeholders; can be upgraded later (e.g. room constraint extraction).
-        space_constraints = {
-            "max_width_cm": None,
-            "max_height_cm": None,
-            "placement": "unknown",
-        }
-        lighting_features = {
-            "ambient_type": "unknown",
-            "brightness": "unknown",
-        }
-        style_detected = "unknown"
-
         structured_query = await run_phase1_recommendation(
             scene_image_bytes=image_bytes,
             voice_command=voice_command,
             candidate_limit=5,
+        )
+
+        scene_understanding = structured_query.get("scene_understanding", {}) if isinstance(structured_query, dict) else {}
+        filters = structured_query.get("filters", {}) if isinstance(structured_query, dict) else {}
+        spatial_constraints = scene_understanding.get("spatial_constraints", {}) if isinstance(scene_understanding, dict) else {}
+        lighting = scene_understanding.get("lighting", {}) if isinstance(scene_understanding, dict) else {}
+
+        size_hints = filters.get("size_hints", {}) if isinstance(filters, dict) else {}
+        space_constraints = {
+            "max_width_cm": spatial_constraints.get("max_width_cm") or size_hints.get("width_cm"),
+            "max_height_cm": spatial_constraints.get("max_height_cm") or size_hints.get("height_cm"),
+            "max_depth_cm": spatial_constraints.get("max_depth_cm") or size_hints.get("depth_cm"),
+            "placement": spatial_constraints.get("placement") or scene_understanding.get("target_zone") or "unknown",
+            "clearance_notes": spatial_constraints.get("clearance_notes"),
+            "room_type": scene_understanding.get("room_type"),
+            "user_goal": scene_understanding.get("user_goal"),
+        }
+        lighting_features = {
+            "ambient_type": lighting.get("temperature") or "unknown",
+            "brightness": lighting.get("brightness") or "unknown",
+            "issues": lighting.get("issues", []),
+        }
+        style_detected = (
+            scene_understanding.get("detected_style")
+            or filters.get("style")
+            or "unknown"
         )
 
         return {

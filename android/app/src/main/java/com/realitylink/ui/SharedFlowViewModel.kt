@@ -44,6 +44,12 @@ data class FlowState(
     val sceneImageBytes: ByteArray? = null,
     val voiceCommand: String = "",
     val styleDetected: String = "",
+    val analysisSearchQuery: String = "",
+    val reasoningBrief: String = "",
+    val sceneSummary: String = "",
+    val targetZone: String = "",
+    val lightingSummary: String = "",
+    val followUpQuestions: List<String> = emptyList(),
     val candidates: List<CandidateProduct> = emptyList(),
     val analyzeLoading: Boolean = false,
     val analyzeError: String? = null,
@@ -76,6 +82,12 @@ data class FlowState(
                 sceneImageBytes.contentEquals(other.sceneImageBytes) &&
                 voiceCommand == other.voiceCommand &&
                 styleDetected == other.styleDetected &&
+            analysisSearchQuery == other.analysisSearchQuery &&
+            reasoningBrief == other.reasoningBrief &&
+            sceneSummary == other.sceneSummary &&
+            targetZone == other.targetZone &&
+            lightingSummary == other.lightingSummary &&
+            followUpQuestions == other.followUpQuestions &&
                 candidates == other.candidates &&
                 analyzeLoading == other.analyzeLoading &&
                 analyzeError == other.analyzeError &&
@@ -146,6 +158,11 @@ class SharedFlowViewModel : ViewModel() {
             result.onSuccess { resp ->
                 val structured = resp.structuredQuery
                 val style = resp.styleDetected
+                val sceneUnderstanding = structured["scene_understanding"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
+                val lighting = sceneUnderstanding["lighting"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
+                val followUps = (structured["follow_up_questions"] as? List<*>)
+                    ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                    ?: emptyList()
                 val rawCandidates = (structured["candidates"] as? List<*>)
                     ?.filterIsInstance<Map<*, *>>() ?: emptyList()
                 val products = rawCandidates.map { c ->
@@ -164,6 +181,14 @@ class SharedFlowViewModel : ViewModel() {
                 _state.value = _state.value.copy(
                     analyzeLoading = false,
                     styleDetected = style,
+                    analysisSearchQuery = structured["search_query"]?.toString() ?: "",
+                    reasoningBrief = structured["reasoning_brief"]?.toString() ?: "",
+                    sceneSummary = sceneUnderstanding["scene_summary"]?.toString()
+                        ?: buildSceneSummary(sceneUnderstanding),
+                    targetZone = sceneUnderstanding["target_zone"]?.toString() ?: "",
+                    lightingSummary = buildLightingSummary(lighting, resp.lightingFeatures),
+                    followUpQuestions = followUps,
+                    searchQuery = structured["search_query"]?.toString() ?: _state.value.searchQuery,
                     candidates = products,
                     currentScreen = FlowScreen.Products,
                 )
@@ -426,4 +451,41 @@ class SharedFlowViewModel : ViewModel() {
             null
         }
     }
+}
+
+private fun buildSceneSummary(sceneUnderstanding: Map<*, *>): String {
+    val roomType = sceneUnderstanding["room_type"]?.toString()?.takeIf { it.isNotBlank() }
+    val placementType = sceneUnderstanding["placement_type"]?.toString()?.takeIf { it.isNotBlank() }
+    val goal = sceneUnderstanding["user_goal"]?.toString()?.takeIf { it.isNotBlank() }
+    val existingObjects = (sceneUnderstanding["existing_objects"] as? List<*>)
+        ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+        ?.take(4)
+        ?: emptyList()
+
+    return listOfNotNull(
+        roomType?.let { "空间：$it" },
+        placementType?.let { "操作类型：$it" },
+        goal?.let { "目标：$it" },
+        existingObjects.takeIf { it.isNotEmpty() }?.joinToString(prefix = "现有物件：", separator = " / "),
+    ).joinToString("  ")
+}
+
+private fun buildLightingSummary(
+    lighting: Map<*, *>,
+    fallback: Map<String, Any>,
+): String {
+    val brightness = lighting["brightness"]?.toString()?.takeIf { it.isNotBlank() }
+        ?: fallback["brightness"]?.toString()?.takeIf { it.isNotBlank() }
+    val temperature = lighting["temperature"]?.toString()?.takeIf { it.isNotBlank() }
+        ?: fallback["ambient_type"]?.toString()?.takeIf { it.isNotBlank() }
+    val issues = (lighting["issues"] as? List<*>)
+        ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+        ?.take(3)
+        ?: emptyList()
+
+    return listOfNotNull(
+        brightness?.let { "亮度：$it" },
+        temperature?.let { "色温：$it" },
+        issues.takeIf { it.isNotEmpty() }?.joinToString(prefix = "问题：", separator = " / "),
+    ).joinToString("  ")
 }

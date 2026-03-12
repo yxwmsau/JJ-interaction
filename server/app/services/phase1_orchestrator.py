@@ -28,23 +28,55 @@ async def run_phase1_recommendation(
 
     if llm.enabled():
         prompt = (
-            "你是一个室内导购助手。给定一张房间/摆放位置照片和用户需求，输出严格 JSON。\n"
+            "你是一个室内软装导购与空间理解助手。给定一张房间/摆放位置照片和用户需求，"
+            "要结合图片和文本共同理解用户到底想改善什么，而不是只盯着图片中的明确指向物体。\n"
+            "请特别处理这些情况：\n"
+            "1) 用户没有明确说商品名，只描述效果，例如更温馨、显高级、补空、收纳更强。\n"
+            "2) 用户同时给出图片语境和功能需求，例如这个角落太空、沙发区想更舒适。\n"
+            "3) 用户会给语音口语化表达，存在省略、模糊、跳跃。\n"
+            "输出严格 JSON，不要解释。\n"
             "任务：\n"
-            "1) 判断用户应该买什么品类的商品（category）。\n"
-            "2) 给出可用于电商搜索的中文关键词（search_query），尽量包含风格/颜色/材质/尺寸约束。\n"
-            "3) 给出用于过滤的结构化字段（filters），例如 style/color/material/price_range/size_hints。\n"
-            "只输出 JSON，不要解释。JSON schema：\n"
+            "1) 判断最适合推荐的商品品类（category）。\n"
+            "2) 给出适合 Amazon 检索的 search_query，优先输出可搜索的英文短语，也可混合尺寸/风格关键词。\n"
+            "3) 生成结构化 filters，包含 style/color/material/price_range/size_hints/use_case。\n"
+            "4) 输出 scene_understanding，描述空间类型、目标摆放区、现有家具、色彩、风格、光照、空间约束和用户真实目标。\n"
+            "5) 如果用户需求仍然模糊，给出 follow_up_questions，但不要阻塞当前推荐。\n"
+            "JSON schema：\n"
             "{\n"
             "  \"category\": \"floor_lamp/sofa/table/...\",\n"
-            "  \"search_query\": \"...\",\n"
+            "  \"search_query\": \"amazon-searchable phrase\",\n"
             "  \"filters\": {\n"
             "     \"style\": \"...\",\n"
             "     \"color\": [\"...\"],\n"
             "     \"material\": [\"...\"],\n"
             "     \"price_range_cny\": [min,max],\n"
-            "     \"size_hints\": {\"width_cm\": null, \"height_cm\": null, \"depth_cm\": null}\n"
+            "     \"size_hints\": {\"width_cm\": null, \"height_cm\": null, \"depth_cm\": null},\n"
+            "     \"use_case\": \"...\"\n"
             "  },\n"
-            "  \"reasoning_brief\": \"...\"\n"
+            "  \"scene_understanding\": {\n"
+            "     \"room_type\": \"living_room/bedroom/dining/...\",\n"
+            "     \"target_zone\": \"corner/by sofa/window side/...\",\n"
+            "     \"placement_type\": \"fill_empty_space/replace_existing/complete_a_set/add_function/...\",\n"
+            "     \"existing_objects\": [\"...\"],\n"
+            "     \"dominant_colors\": [\"...\"],\n"
+            "     \"detected_style\": \"...\",\n"
+            "     \"lighting\": {\n"
+            "        \"brightness\": \"low/medium/high\",\n"
+            "        \"temperature\": \"warm/neutral/cool/unknown\",\n"
+            "        \"issues\": [\"...\"]\n"
+            "     },\n"
+            "     \"spatial_constraints\": {\n"
+            "        \"max_width_cm\": null,\n"
+            "        \"max_height_cm\": null,\n"
+            "        \"max_depth_cm\": null,\n"
+            "        \"placement\": \"...\",\n"
+            "        \"clearance_notes\": \"...\"\n"
+            "     },\n"
+            "     \"user_goal\": \"...\",\n"
+            "     \"scene_summary\": \"...\"\n"
+            "  },\n"
+            "  \"reasoning_brief\": \"...\",\n"
+            "  \"follow_up_questions\": [\"...\"]\n"
             "}\n"
             f"用户需求：{voice_command}"
         )
@@ -121,9 +153,12 @@ async def run_phase1_recommendation(
             }
         )
 
+    scene_understanding = intent.get("scene_understanding", {}) if isinstance(intent, dict) else {}
+
     analysis = {
         "intent": intent,
         "search_query": search_query,
+        "scene_understanding": scene_understanding,
     }
 
     # 4) Write artifacts for next modules
@@ -140,6 +175,8 @@ async def run_phase1_recommendation(
         "search_query": search_query,
         "filters": intent.get("filters", {}),
         "reasoning_brief": intent.get("reasoning_brief"),
+        "scene_understanding": scene_understanding,
+        "follow_up_questions": intent.get("follow_up_questions", []),
         "candidates": normalized,
         "artifact": artifact_info,
     }
