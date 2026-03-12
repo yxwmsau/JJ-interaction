@@ -1,0 +1,429 @@
+package com.realitylink.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.realitylink.data.AppContainer
+import com.realitylink.network.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** Screens in the main user flow. */
+enum class FlowScreen {
+    Home,
+    Products,
+    Reconstruction,
+    ARPreview,
+    Checkout,
+    Legacy,
+}
+
+/** A product candidate coming from either VLM analysis or manual search. */
+data class CandidateProduct(
+    val title: String,
+    val platform: String,
+    val productUrl: String?,
+    val imageUrl: String?,
+    val priceCny: Double?,
+    val widthCm: Double?,
+    val heightCm: Double?,
+    val depthCm: Double?,
+    val skuId: String? = null,
+)
+
+data class FlowState(
+    val currentScreen: FlowScreen = FlowScreen.Home,
+
+    // Step 1
+    val sceneImageBytes: ByteArray? = null,
+    val voiceCommand: String = "",
+    val styleDetected: String = "",
+    val candidates: List<CandidateProduct> = emptyList(),
+    val analyzeLoading: Boolean = false,
+    val analyzeError: String? = null,
+
+    // Step 2
+    val selectedProduct: CandidateProduct? = null,
+    val searchQuery: String = "",
+    val searchLoading: Boolean = false,
+    val searchError: String? = null,
+
+    // Step 3
+    val reconstructionStage: String = "idle", // idle / uploading / removing_bg / multiview / generating / done / error
+    val reconstructionProgress: Float = 0f,
+    val reconstructionTaskId: String? = null,
+    val modelLocalPath: String? = null,
+    val reconstructionError: String? = null,
+
+    // Step 5
+    val selectedPlatforms: List<String> = listOf("taobao"),
+    val agentTaskId: String? = null,
+    val agentStatus: String = "idle", // idle / running / waiting_confirmation / completed / failed
+    val agentCurrentStep: Int? = null,
+    val agentTotalSteps: Int? = null,
+    val agentMessage: String? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FlowState) return false
+        return currentScreen == other.currentScreen &&
+                sceneImageBytes.contentEquals(other.sceneImageBytes) &&
+                voiceCommand == other.voiceCommand &&
+                styleDetected == other.styleDetected &&
+                candidates == other.candidates &&
+                analyzeLoading == other.analyzeLoading &&
+                analyzeError == other.analyzeError &&
+                selectedProduct == other.selectedProduct &&
+                searchQuery == other.searchQuery &&
+                searchLoading == other.searchLoading &&
+                searchError == other.searchError &&
+                reconstructionStage == other.reconstructionStage &&
+                reconstructionProgress == other.reconstructionProgress &&
+                reconstructionTaskId == other.reconstructionTaskId &&
+                modelLocalPath == other.modelLocalPath &&
+                reconstructionError == other.reconstructionError &&
+                selectedPlatforms == other.selectedPlatforms &&
+                agentTaskId == other.agentTaskId &&
+                agentStatus == other.agentStatus &&
+                agentCurrentStep == other.agentCurrentStep &&
+                agentTotalSteps == other.agentTotalSteps &&
+                agentMessage == other.agentMessage
+    }
+
+    override fun hashCode(): Int = currentScreen.hashCode()
+}
+
+class SharedFlowViewModel : ViewModel() {
+
+    private val repo = AppContainer.repository
+
+    private val _state = MutableStateFlow(FlowState())
+    val state: StateFlow<FlowState> = _state.asStateFlow()
+
+    // ── Navigation ──────────────────────────────────────────────
+
+    fun navigateTo(screen: FlowScreen) {
+        _state.value = _state.value.copy(currentScreen = screen)
+    }
+
+    fun goBack() {
+        val prev = when (_state.value.currentScreen) {
+            FlowScreen.Products -> FlowScreen.Home
+            FlowScreen.Reconstruction -> FlowScreen.Products
+            FlowScreen.ARPreview -> FlowScreen.Reconstruction
+            FlowScreen.Checkout -> FlowScreen.ARPreview
+            FlowScreen.Legacy -> FlowScreen.Home
+            FlowScreen.Home -> FlowScreen.Home
+        }
+        _state.value = _state.value.copy(currentScreen = prev)
+    }
+
+    // ── Step 1: Analyze ─────────────────────────────────────────
+
+    fun updateVoiceCommand(text: String) {
+        _state.value = _state.value.copy(voiceCommand = text)
+    }
+
+    fun analyzeScene(imageBytes: ByteArray?, voiceCommand: String) {
+        _state.value = _state.value.copy(
+            analyzeLoading = true, analyzeError = null,
+            sceneImageBytes = imageBytes, voiceCommand = voiceCommand
+        )
+        viewModelScope.launch {
+            val voiceBody = voiceCommand.ifBlank { "请推荐适合的商品" }
+                .toRequestBody("text/plain".toMediaTypeOrNull())
+            val imagePart: MultipartBody.Part? = imageBytes?.takeIf { it.isNotEmpty() }?.let {
+                val reqBody = it.toRequestBody("image/*".toMediaTypeOrNull())
+                MultipartBody.Part.createFormData("image", "scene.jpg", reqBody)
+            }
+            val result = repo.analyzeEnvironment(imagePart, voiceBody)
+            result.onSuccess { resp ->
+                val structured = resp.structuredQuery
+                val style = resp.styleDetected
+                val rawCandidates = (structured["candidates"] as? List<*>)
+                    ?.filterIsInstance<Map<*, *>>() ?: emptyList()
+                val products = rawCandidates.map { c ->
+                    val dims = c["dimensions"] as? Map<*, *>
+                    CandidateProduct(
+                        title = c["title"]?.toString() ?: "",
+                        platform = c["platform"]?.toString() ?: "",
+                        productUrl = c["product_url"]?.toString(),
+                        imageUrl = c["image_url"]?.toString(),
+                        priceCny = (c["price_cny"] as? Number)?.toDouble(),
+                        widthCm = (dims?.get("width_cm") as? Number)?.toDouble(),
+                        heightCm = (dims?.get("height_cm") as? Number)?.toDouble(),
+                        depthCm = (dims?.get("depth_cm") as? Number)?.toDouble(),
+                    )
+                }
+                _state.value = _state.value.copy(
+                    analyzeLoading = false,
+                    styleDetected = style,
+                    candidates = products,
+                    currentScreen = FlowScreen.Products,
+                )
+            }.onFailure { e ->
+                _state.value = _state.value.copy(
+                    analyzeLoading = false,
+                    analyzeError = e.message ?: "分析失败",
+                )
+            }
+        }
+    }
+
+    // ── Step 2: Search & Select ─────────────────────────────────
+
+    fun updateSearchQuery(q: String) {
+        _state.value = _state.value.copy(searchQuery = q)
+    }
+
+    fun searchProducts(query: String) {
+        _state.value = _state.value.copy(searchLoading = true, searchError = null)
+        viewModelScope.launch {
+            val req = ProductSearchRequest(category = query, maxResults = 10)
+            val result = repo.searchProducts(req)
+            result.onSuccess { resp ->
+                val products = resp.products.map { p ->
+                    val attrs = p.attributes
+                    CandidateProduct(
+                        title = p.name,
+                        platform = p.source,
+                        productUrl = attrs["product_url"]?.toString(),
+                        imageUrl = p.imageUrl,
+                        priceCny = p.price,
+                        widthCm = (attrs["width_cm"] as? Number)?.toDouble(),
+                        heightCm = (attrs["height_cm"] as? Number)?.toDouble(),
+                        depthCm = (attrs["depth_cm"] as? Number)?.toDouble(),
+                        skuId = p.skuId,
+                    )
+                }
+                _state.value = _state.value.copy(
+                    searchLoading = false,
+                    candidates = products,
+                )
+            }.onFailure { e ->
+                _state.value = _state.value.copy(
+                    searchLoading = false,
+                    searchError = e.message ?: "检索失败",
+                )
+            }
+        }
+    }
+
+    fun selectProduct(product: CandidateProduct) {
+        _state.value = _state.value.copy(
+            selectedProduct = product,
+            currentScreen = FlowScreen.Reconstruction,
+            reconstructionStage = "idle",
+            reconstructionProgress = 0f,
+            reconstructionTaskId = null,
+            modelLocalPath = null,
+            reconstructionError = null,
+        )
+    }
+
+    // ── Step 3: 3D Reconstruction ───────────────────────────────
+
+    fun startReconstruction(context: Context) {
+        val product = _state.value.selectedProduct ?: return
+        val imageUrl = product.imageUrl
+        if (imageUrl.isNullOrBlank()) {
+            _state.value = _state.value.copy(reconstructionError = "商品无图片，无法重构")
+            return
+        }
+        _state.value = _state.value.copy(
+            reconstructionStage = "uploading",
+            reconstructionProgress = 0.1f,
+            reconstructionError = null,
+        )
+        viewModelScope.launch {
+            try {
+                // Download the product image first
+                val imageBytes = downloadImageBytes(imageUrl)
+                if (imageBytes == null || imageBytes.isEmpty()) {
+                    _state.value = _state.value.copy(
+                        reconstructionStage = "error",
+                        reconstructionError = "无法下载商品图片",
+                    )
+                    return@launch
+                }
+
+                _state.value = _state.value.copy(
+                    reconstructionStage = "removing_bg",
+                    reconstructionProgress = 0.25f,
+                )
+
+                val reqFile = imageBytes.toRequestBody("image/*".toMediaTypeOrNull())
+                val body = MultipartBody.Part.createFormData("image", "product.jpg", reqFile)
+                val wBody = product.widthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                val hBody = product.heightCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                val lBody = product.depthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+
+                _state.value = _state.value.copy(
+                    reconstructionStage = "multiview",
+                    reconstructionProgress = 0.5f,
+                )
+
+                val result = repo.reconstructPipeline(body, wBody, hBody, lBody)
+                result.onSuccess { resp ->
+                    _state.value = _state.value.copy(
+                        reconstructionStage = "done",
+                        reconstructionProgress = 1f,
+                        reconstructionTaskId = resp.taskId,
+                    )
+                }.onFailure { e ->
+                    _state.value = _state.value.copy(
+                        reconstructionStage = "error",
+                        reconstructionError = e.message ?: "重构失败",
+                    )
+                }
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    reconstructionStage = "error",
+                    reconstructionError = e.message ?: "重构失败",
+                )
+            }
+        }
+    }
+
+    fun downloadModel() {
+        val taskId = _state.value.reconstructionTaskId ?: return
+        _state.value = _state.value.copy(
+            reconstructionStage = "downloading",
+            reconstructionProgress = 0.9f,
+        )
+        viewModelScope.launch {
+            // In production, download the .ply file to local storage.
+            // For now, store the URL reference.
+            val downloadUrl = "api/v1/reconstruction/download/$taskId?format=ply"
+            _state.value = _state.value.copy(
+                reconstructionStage = "done",
+                reconstructionProgress = 1f,
+                modelLocalPath = downloadUrl,
+            )
+        }
+    }
+
+    fun goToARPreview() {
+        _state.value = _state.value.copy(currentScreen = FlowScreen.ARPreview)
+    }
+
+    // ── Step 5: Checkout ────────────────────────────────────────
+
+    fun goToCheckout() {
+        _state.value = _state.value.copy(
+            currentScreen = FlowScreen.Checkout,
+            agentStatus = "idle",
+            agentTaskId = null,
+            agentMessage = null,
+        )
+    }
+
+    fun togglePlatform(platform: String) {
+        val current = _state.value.selectedPlatforms.toMutableList()
+        if (current.contains(platform)) {
+            if (current.size > 1) current.remove(platform)
+        } else {
+            current.add(platform)
+        }
+        _state.value = _state.value.copy(selectedPlatforms = current)
+    }
+
+    fun executeAgent() {
+        val product = _state.value.selectedProduct ?: return
+        _state.value = _state.value.copy(agentStatus = "running", agentMessage = "正在启动购物代理...")
+        viewModelScope.launch {
+            val task = AgentTask(
+                taskType = "purchase",
+                productName = product.title,
+                productSku = product.skuId,
+                targetApps = _state.value.selectedPlatforms,
+                attributes = mapOf(
+                    "price" to (product.priceCny ?: 0.0),
+                    "platform" to product.platform,
+                ),
+            )
+            try {
+                val resp = AppContainer.repository.let { repo ->
+                    val api = com.realitylink.network.ApiClient.api
+                    val r = api.executeAgentTask(task)
+                    if (r.isSuccessful && r.body() != null) Result.success(r.body()!!)
+                    else Result.failure(IllegalStateException("HTTP ${r.code()}"))
+                }
+                resp.onSuccess { ar ->
+                    _state.value = _state.value.copy(
+                        agentTaskId = ar.taskId,
+                        agentStatus = ar.status,
+                        agentCurrentStep = ar.currentStep,
+                        agentTotalSteps = ar.totalSteps,
+                        agentMessage = ar.message ?: "代理执行中...",
+                    )
+                }.onFailure { e ->
+                    _state.value = _state.value.copy(
+                        agentStatus = "failed",
+                        agentMessage = e.message ?: "代理启动失败",
+                    )
+                }
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    agentStatus = "failed",
+                    agentMessage = e.message ?: "代理启动失败",
+                )
+            }
+        }
+    }
+
+    fun confirmPurchase() {
+        val taskId = _state.value.agentTaskId ?: return
+        _state.value = _state.value.copy(agentStatus = "running", agentMessage = "正在确认订单...")
+        viewModelScope.launch {
+            try {
+                val confirmation = PurchaseConfirmation(taskId = taskId, confirmed = true)
+                val r = com.realitylink.network.ApiClient.api.confirmPurchase(confirmation)
+                if (r.isSuccessful && r.body() != null) {
+                    _state.value = _state.value.copy(
+                        agentStatus = "completed",
+                        agentMessage = "购买完成！",
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        agentStatus = "failed",
+                        agentMessage = "确认失败: HTTP ${r.code()}",
+                    )
+                }
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    agentStatus = "failed",
+                    agentMessage = e.message ?: "确认失败",
+                )
+            }
+        }
+    }
+
+    fun resetFlow() {
+        _state.value = FlowState()
+    }
+
+    // ── Utility ────────────────────────────────────────────────
+
+    private suspend fun downloadImageBytes(url: String): ByteArray? {
+        return try {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val request = okhttp3.Request.Builder().url(url).build()
+            val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                client.newCall(request).execute()
+            }
+            if (response.isSuccessful) response.body?.bytes() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

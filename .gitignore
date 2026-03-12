@@ -59,13 +59,19 @@ models/lgm/LGM-main/diff-gaussian-rasterization-main/**/__pycache__/
 *.ply
 *.splat
 
+# Android app assets (small, hand-crafted .ply files used at runtime — must be committed)
+!android/app/src/main/assets/*.ply
+
 # ==================== Docs ====================
 *.docx
 
 # ==================== Android ====================
+# Gradle wrapper jar is excluded by many global gitignores (*.jar) — force-allow it
+!android/gradle/wrapper/gradle-wrapper.jar
+
 # Gradle files
-.gradle/
-build/
+android/.gradle/
+android/**/build/
 *.apk
 *.aab
 *.dex
@@ -120,4 +126,5 @@ tmp/
 
 # ==================== Local Python/Conda Environment ====================
 # Workspace-local conda env (should never be committed)
-realitylink/
+# Leading / anchors to repo root — prevents matching android/app/src/.../com/realitylink/
+/realitylink/
