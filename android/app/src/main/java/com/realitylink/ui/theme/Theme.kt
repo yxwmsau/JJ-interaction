@@ -24,10 +24,16 @@ private val DarkColorScheme = darkColorScheme(
 private val LightColorScheme = lightColorScheme(
     primary = RLPrimary,
     secondary = RLSecondary,
-    tertiary = Pink40,
+    tertiary = RLTertiary,
     background = RLBackground,
     surface = RLSurface,
-    error = RLError
+    surfaceVariant = RLSurfaceVariant,
+    error = RLError,
+    onPrimary = RLOnPrimary,
+    onBackground = RLOnBackground,
+    onSurface = RLOnSurface,
+    onSurfaceVariant = RLOnSurfaceVariant,
+    outline = RLOutline
 )
 
 @Composable
