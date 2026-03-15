@@ -63,9 +63,8 @@ app = FastAPI(
 
     ### Phase 2: 瞬时3D重构
     - `/api/v1/reconstruction/remove-background` - 智能去背 (BiRefNet ✅)
-    - `/api/v1/reconstruction/generate-multiview` - 多视角生成 (Zero123++ ⚠️占位)
-    - `/api/v1/reconstruction/generate-3dgs` - 3D高斯生成 (LGM ❌占位)
-    - `/api/v1/reconstruction/pipeline` - 完整3D重构流水线 (❌占位)
+    - `/api/v1/reconstruction/generate-multiview` - 多视角生成 (Zero123++ ✅)
+    - `/api/v1/reconstruction/pipeline` - 完整3D重构流水线 (BiRefNet → Zero123++ → LGM ✅)
 
     ### Phase 4: 代理执行
     - `/api/v1/agent/execute` - 代理执行 (⚠️部分能力为占位)

@@ -26,6 +26,19 @@ Write-Host "Emulator:   http://10.0.2.2:$Port"  # Android emulator -> host loopb
 $env:NO_PROXY = "127.0.0.1,localhost,10.0.2.2"
 $env:PYTHONUNBUFFERED = "1"
 
+# Prefer local HF cache to avoid network-only model/pipeline loading failures.
+if (-not $env:HF_HOME) {
+    $candidateHfHome = "E:\hf_cache"
+    if (Test-Path $candidateHfHome) {
+        $env:HF_HOME = $candidateHfHome
+    }
+}
+if (-not $env:HUGGINGFACE_HUB_CACHE) {
+    if ($env:HF_HOME) {
+        $env:HUGGINGFACE_HUB_CACHE = Join-Path $env:HF_HOME "hub"
+    }
+}
+
 Push-Location $serverDir
 try {
     $uvicornArgs = @(

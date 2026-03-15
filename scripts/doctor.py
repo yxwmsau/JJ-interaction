@@ -53,7 +53,6 @@ def main() -> int:
     required_paths = [
         repo / "server" / "requirements.txt",
         repo / "models" / "birefnet" / "model.safetensors",
-        repo / "models" / "lgm" / "LGM-main" / "infer.py",
         repo / "models" / "lgm" / "LGM-main" / "infer_from_views.py",
         repo / "models" / "lgm" / "LGM-main" / "core" / "options.py",
         repo / "models" / "lgm" / "LGM-main" / "pretrained" / "model_fp16_fixrot.safetensors",

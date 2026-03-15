@@ -5,7 +5,7 @@
 - 通过子进程调用 vendored 的 models/lgm/LGM-main 脚本生成真实 .ply
 
 多视角入口：infer_from_views.py
-- 输入：Zero123++ 生成的多视角图（默认取 4 张给 LGM）
+- 输入：LGM 的 4 张输入视图（当前策略默认是 1 张原图锚点 + 3 张筛选后的生成视图）
 - 输出：.ply
 """
 
@@ -14,10 +14,8 @@ from __future__ import annotations
 from typing import Optional, List
 from pathlib import Path
 import asyncio
-import io
 import os
 import sys
-from PIL import Image
 from loguru import logger
 
 from app.config import settings
@@ -38,19 +36,16 @@ class GaussianGenerationService:
             return
 
         lgm_root = Path(settings.lgm_root)
-        infer_py = lgm_root / "infer.py"
         infer_from_views_py = lgm_root / "infer_from_views.py"
         ckpt = Path(settings.lgm_checkpoint)
 
-        if not infer_py.exists():
-            raise FileNotFoundError(f"LGM infer.py not found: {infer_py}")
         if not infer_from_views_py.exists():
             raise FileNotFoundError(f"LGM infer_from_views.py not found: {infer_from_views_py}")
         if not ckpt.exists():
             raise FileNotFoundError(f"LGM checkpoint not found: {ckpt}")
 
         self._loaded = True
-        logger.info(f"LGM subprocess backend ready: {infer_py}")
+        logger.info(f"LGM subprocess backend ready: {infer_from_views_py}")
 
     def _resolve_python(self) -> str:
         if settings.lgm_python:
@@ -67,55 +62,6 @@ class GaussianGenerationService:
         root = Path(self.output_dir) / task_id
         root.mkdir(parents=True, exist_ok=True)
         return root
-
-    async def _run_lgm_infer_single_image(self, image_bytes: bytes, task_id: str) -> Path:
-        """调用 LGM-main/infer.py 生成 ply，返回 ply 路径。"""
-        lgm_root = Path(settings.lgm_root)
-        python_exe = self._resolve_python()
-        workspace = self._output_root_for_task(task_id)
-
-        # 规范化输入为 PNG，并用 task_id 保证输出文件名可预测
-        input_path = workspace / f"{task_id}.png"
-        Image.open(io.BytesIO(image_bytes)).save(input_path, format="PNG")
-
-        cmd = [
-            python_exe,
-            "infer.py",
-            "big",
-            "--resume",
-            str(Path(settings.lgm_checkpoint)),
-            "--workspace",
-            str(workspace),
-            "--test_path",
-            str(input_path),
-            "--fancy_video",
-            "False",
-        ]
-
-        logger.info(f"Running LGM infer (subprocess): cwd={lgm_root}")
-        logger.debug("Command: " + " ".join(cmd))
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(lgm_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ},
-        )
-
-        stdout, _ = await proc.communicate()
-        if stdout:
-            logger.info(stdout.decode(errors="ignore")[-8000:])
-
-        if proc.returncode != 0:
-            raise RuntimeError(f"LGM infer failed with code {proc.returncode}")
-
-        ply_path = workspace / f"{task_id}.ply"
-        if not ply_path.exists():
-            # infer.py uses input basename as output name; our basename is task_id
-            raise FileNotFoundError(f"LGM output PLY not found: {ply_path}")
-
-        return ply_path
 
     async def _run_lgm_infer_from_views(
         self,
@@ -237,8 +183,11 @@ class GaussianGenerationService:
 
         effective_task_id = task_id or f"3dgs_{os.urandom(6).hex()}"
 
-        # LGM 期望 4 视角输入；Zero123++ 默认生成 6 张，这里默认取前 4 张。
-        indices = self._parse_view_indices(getattr(settings, "lgm_view_indices", "0,1,2,3"))
+        # 如果上游已经完成输入组装并传入 4 张图，则直接按 0..3 送入 LGM。
+        if len(multiview_images) == 4:
+            indices = [0, 1, 2, 3]
+        else:
+            indices = self._parse_view_indices(getattr(settings, "lgm_view_indices", "0,1,2,3"))
         ply_path = await self._run_lgm_infer_from_views(
             multiview_images,
             task_id=effective_task_id,
@@ -248,24 +197,6 @@ class GaussianGenerationService:
         ply_data = ply_path.read_bytes()
         logger.info(f"Generated 3DGS model: {len(ply_data)} bytes")
         return ply_data
-
-    async def generate_from_single_image(
-        self,
-        image_bytes: bytes,
-        num_points: int = 100000,
-        task_id: Optional[str] = None,
-    ) -> bytes:
-        """
-        从单张图像直接生成3D高斯模型
-
-        这个方法会自动调用多视角生成 + 高斯生成流水线
-        """
-        if not self._loaded:
-            self.load_model()
-
-        effective_task_id = task_id or f"3dgs_{os.urandom(6).hex()}"
-        ply_path = await self._run_lgm_infer_single_image(image_bytes, task_id=effective_task_id)
-        return ply_path.read_bytes()
 
     def save_ply(self, ply_data: bytes, task_id: str) -> str:
         """保存PLY文件到磁盘"""
