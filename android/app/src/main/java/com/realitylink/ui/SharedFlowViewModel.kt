@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 
 /** Screens in the main user flow. */
 enum class FlowScreen {
@@ -53,6 +54,7 @@ data class FlowState(
     val candidates: List<CandidateProduct> = emptyList(),
     val analyzeLoading: Boolean = false,
     val analyzeError: String? = null,
+    val isTranscribing: Boolean = false,
 
     // Step 2
     val selectedProduct: CandidateProduct? = null,
@@ -91,6 +93,7 @@ data class FlowState(
                 candidates == other.candidates &&
                 analyzeLoading == other.analyzeLoading &&
                 analyzeError == other.analyzeError &&
+                isTranscribing == other.isTranscribing &&
                 selectedProduct == other.selectedProduct &&
                 searchQuery == other.searchQuery &&
                 searchLoading == other.searchLoading &&
@@ -140,6 +143,27 @@ class SharedFlowViewModel : ViewModel() {
 
     fun updateVoiceCommand(text: String) {
         _state.value = _state.value.copy(voiceCommand = text)
+    }
+
+    fun transcribeAudio(audioFile: File) {
+        _state.value = _state.value.copy(isTranscribing = true)
+        viewModelScope.launch {
+            try {
+                val bytes = audioFile.readBytes()
+                val reqBody = bytes.toRequestBody("audio/mp4".toMediaTypeOrNull())
+                val part = MultipartBody.Part.createFormData("audio", audioFile.name, reqBody)
+                val result = repo.transcribeAudio(part)
+                result.onSuccess { text ->
+                    _state.value = _state.value.copy(isTranscribing = false, voiceCommand = text)
+                }.onFailure {
+                    _state.value = _state.value.copy(isTranscribing = false)
+                }
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(isTranscribing = false)
+            } finally {
+                audioFile.delete()
+            }
+        }
     }
 
     fun analyzeScene(imageBytes: ByteArray?, voiceCommand: String) {
@@ -268,33 +292,19 @@ class SharedFlowViewModel : ViewModel() {
         )
         viewModelScope.launch {
             try {
-                // Download the product image first
-                val imageBytes = downloadImageBytes(imageUrl)
-                if (imageBytes == null || imageBytes.isEmpty()) {
-                    _state.value = _state.value.copy(
-                        reconstructionStage = "error",
-                        reconstructionError = "无法下载商品图片",
-                    )
-                    return@launch
-                }
+                // Pass the image URL to the server; server downloads it directly.
+                // This avoids client-side download failures due to CDN blocks.
+                val imageUrlBody = imageUrl.toRequestBody("text/plain".toMediaTypeOrNull())
+                val wBody = product.widthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                val hBody = product.heightCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                val lBody = product.depthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
 
                 _state.value = _state.value.copy(
                     reconstructionStage = "removing_bg",
                     reconstructionProgress = 0.25f,
                 )
 
-                val reqFile = imageBytes.toRequestBody("image/*".toMediaTypeOrNull())
-                val body = MultipartBody.Part.createFormData("image", "product.jpg", reqFile)
-                val wBody = product.widthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-                val hBody = product.heightCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-                val lBody = product.depthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-
-                _state.value = _state.value.copy(
-                    reconstructionStage = "multiview",
-                    reconstructionProgress = 0.5f,
-                )
-
-                val result = repo.reconstructPipeline(body, wBody, hBody, lBody)
+                val result = repo.reconstructPipeline(null, imageUrlBody, wBody, hBody, lBody)
                 result.onSuccess { resp ->
                     _state.value = _state.value.copy(
                         reconstructionStage = "done",
@@ -437,12 +447,16 @@ class SharedFlowViewModel : ViewModel() {
     // ── Utility ────────────────────────────────────────────────
 
     private suspend fun downloadImageBytes(url: String): ByteArray? {
+        // Route through the server image proxy to avoid direct access to foreign CDNs
+        // which may be blocked. The server's /api/v1/retrieval/image?url=... endpoint
+        // fetches on behalf of the client.
+        val proxyUrl = com.realitylink.network.ApiClient.buildImageProxyUrl(url)
         return try {
             val client = okhttp3.OkHttpClient.Builder()
                 .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
-            val request = okhttp3.Request.Builder().url(url).build()
+            val request = okhttp3.Request.Builder().url(proxyUrl).build()
             val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 client.newCall(request).execute()
             }

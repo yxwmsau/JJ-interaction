@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     app_name: str = "RealityLink Server"
     debug: bool = True
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = 38000
 
     # ==================== External LLM API (Vision+Text) ====================
     # Use an OpenAI-compatible endpoint to avoid running local heavyweight VLM.

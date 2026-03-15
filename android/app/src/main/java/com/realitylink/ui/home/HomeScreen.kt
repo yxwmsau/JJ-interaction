@@ -1,12 +1,9 @@
 package com.realitylink.ui.home
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.media.MediaRecorder
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -42,7 +39,6 @@ import com.realitylink.ui.SharedFlowViewModel
 import com.realitylink.ui.components.LoadingOverlay
 import com.realitylink.ui.components.VoiceInputButton
 import java.io.File
-import java.util.Locale
 import java.util.concurrent.Executors
 
 @Composable
@@ -58,77 +54,73 @@ fun HomeScreen(
 
     val imageCapture = remember { ImageCapture.Builder().build() }
 
-    // SpeechRecognizer gives programmatic start/stop control (no full-screen dialog).
-    val speechRecognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context))
-            SpeechRecognizer.createSpeechRecognizer(context)
-        else null
-    }
+    // MediaRecorder-based recording → server-side ASR via DashScope qwen-audio
+    var audioFile by remember { mutableStateOf<File?>(null) }
+    val mediaRecorder = remember { mutableStateOf<MediaRecorder?>(null) }
 
-    // rememberUpdatedState ensures the listener callbacks always see the latest lambdas
-    // without needing to re-register the listener on every recomposition.
-    val currentOnResult by rememberUpdatedState { text: String ->
-        voiceText = text
-        viewModel.updateVoiceCommand(text)
-    }
-    val currentOnStop by rememberUpdatedState { isListening = false }
-
-    // Register the listener exactly once (when speechRecognizer is created / changes).
-    DisposableEffect(speechRecognizer) {
-        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) {
-                currentOnStop()
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) currentOnResult(matches[0])
+    DisposableEffect(Unit) {
+        onDispose {
+            mediaRecorder.value?.let { r ->
+                try { r.stop() } catch (_: Exception) {}
+                r.release()
             }
-            override fun onPartialResults(partialResults: Bundle?) {
-                val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) currentOnResult(matches[0])
-            }
-            override fun onError(error: Int) { currentOnStop() }
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        onDispose { speechRecognizer?.destroy() }
-    }
-
-    fun startListeningNow() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "描述空间和需求，例如：沙发区太空，想更温馨一点")
         }
+    }
+
+    fun startRecording() {
+        val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+        audioFile = file
+        @Suppress("DEPRECATION")
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            MediaRecorder(context) else MediaRecorder()
         try {
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            mediaRecorder.value = recorder
             isListening = true
-            speechRecognizer?.startListening(intent)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
+            recorder.release()
+            mediaRecorder.value = null
             isListening = false
         }
     }
 
-    // Requests RECORD_AUDIO; on grant, starts listening.
+    fun stopRecordingAndTranscribe() {
+        val recorder = mediaRecorder.value ?: return
+        try { recorder.stop() } catch (_: Exception) {}
+        recorder.release()
+        mediaRecorder.value = null
+        isListening = false
+        val file = audioFile ?: return
+        audioFile = null
+        viewModel.transcribeAudio(file)
+    }
+
     val audioPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted -> if (granted) startListeningNow() },
+        onResult = { granted -> if (granted) startRecording() },
     )
 
     fun toggleSpeech() {
         if (isListening) {
-            // Second tap: stop listening immediately.
-            try { speechRecognizer?.stopListening() } catch (_: Exception) {}
-            isListening = false
+            stopRecordingAndTranscribe()
         } else {
-            // First tap: check permission then start.
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                startListeningNow()
+                startRecording()
             } else {
                 audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
+        }
+    }
+
+    // Sync local voiceText when server transcription completes
+    LaunchedEffect(state.voiceCommand) {
+        if (!isListening && state.voiceCommand != voiceText) {
+            voiceText = state.voiceCommand
         }
     }
 
@@ -276,10 +268,11 @@ fun HomeScreen(
                         )
                     }
 
-                    if (isListening || voiceText.isNotBlank()) {
+                    if (isListening || state.isTranscribing || voiceText.isNotBlank()) {
                         Text(
-                            text = if (isListening) "正在语音转文字，识别结果会实时显示，可识别后继续编辑"
-                            else "当前语音转写/需求：$voiceText",
+                            text = if (isListening) "录音中... 再次点击停止录音"
+                            else if (state.isTranscribing) "正在转录，请稍候..."
+                            else "当前需求：$voiceText",
                             color = Color.White.copy(alpha = 0.82f),
                             fontSize = 13.sp,
                             lineHeight = 18.sp,

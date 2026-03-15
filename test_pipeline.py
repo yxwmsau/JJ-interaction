@@ -4,7 +4,7 @@
 Usage examples:
     python test_pipeline.py --image path/to/input.png
     python test_pipeline.py --image path/to/input.png --out-dir outputs
-    python test_pipeline.py --server http://127.0.0.1:8000
+    python test_pipeline.py --server http://127.0.0.1:38000
 """
 
 import asyncio
@@ -24,7 +24,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--server",
         type=str,
-        default="http://127.0.0.1:8000",
+        default="http://127.0.0.1:38000",
         help="Server base URL.",
     )
     parser.add_argument(

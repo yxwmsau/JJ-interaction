@@ -7,12 +7,13 @@ Phase 2: Instant 3D Reconstruction Router
 - Zero123++ v1.2: 多视角幻觉生成
 - LGM: 3D高斯模型生成
 """
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, Dict
 from loguru import logger
 import io
+import httpx
 import time
 import json
 from pathlib import Path
@@ -190,7 +191,9 @@ async def generate_3dgs(
 
 @router.post("/pipeline", response_model=ReconstructionResponse)
 async def full_pipeline(
-    image: UploadFile = File(..., description="原始商品图片"),
+    request: Request,
+    image: Optional[UploadFile] = File(None, description="原始商品图片"),
+    image_url: Optional[str] = Form(None, description="商品图片URL（与image二选一）"),
     width: Optional[str] = Form(None, description="Physical width"),
     height: Optional[str] = Form(None, description="Physical height"),
     length: Optional[str] = Form(None, description="Physical length/depth"),
@@ -200,6 +203,7 @@ async def full_pipeline(
 
     一键完成: 去背 -> 多视角生成 -> 3DGS生成
     同时接收商品尺寸信息，用于AR真实比例展示。
+    支持上传文件或传入 image_url 由服务器代下载。
 
     总耗时: ~8s (云端GPU)
     输出: 可直接用于AR渲染的.ply文件
@@ -208,10 +212,29 @@ async def full_pipeline(
     from app.services.multiview_generation import get_multiview_service
     from app.services.gaussian_generation import get_gaussian_service
 
-    logger.info(f"Starting full reconstruction pipeline for: {image.filename}")
-    start_time = time.time()
+    if image is not None:
+        logger.info(f"Starting full reconstruction pipeline for: {image.filename}")
+        image_bytes = await image.read()
+    elif image_url:
+        # Server-side download: strip double-proxy if URL points to our own proxy endpoint
+        from urllib.parse import urlparse, parse_qs, unquote
+        parsed = urlparse(image_url)
+        qs = parse_qs(parsed.query)
+        real_url = image_url
+        if "/api/v1/retrieval/image" in parsed.path and "url" in qs:
+            real_url = unquote(qs["url"][0])
+        logger.info(f"Starting full reconstruction pipeline via URL: {real_url}")
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                resp = await client.get(real_url, headers={"User-Agent": "Mozilla/5.0"})
+                resp.raise_for_status()
+                image_bytes = resp.content
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to download image from URL: {e}")
+    else:
+        raise HTTPException(status_code=422, detail="Provide either 'image' file or 'image_url'")
 
-    image_bytes = await image.read()
+    start_time = time.time()
     task_id = f"pipe_{uuid4().hex[:12]}"
     
     # Ensure output directory exists

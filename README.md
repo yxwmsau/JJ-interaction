@@ -91,12 +91,12 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 启动方法（PowerShell）：
 ```powershell
 conda activate <YOUR_ENV>
-cd .\server
+cd .\RealityLink\server
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --host 0.0.0.0 --port 38000
 ```
 
-> **端口统一说明**：项目所有配置已统一使用 **8000** 端口。
+> **端口统一说明**：项目所有配置已统一使用 **38000** 端口。
 
 如果你在 Windows 上遇到“工作目录不一致导致 `ModuleNotFoundError: No module named 'app'` / 代理影响本地请求”等问题，推荐用仓库脚本启动：
 
@@ -104,7 +104,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ./scripts/run_server.ps1
 ```
 
-Android 模拟器访问本机后端请使用：`http://10.0.2.2:8000/`
+Android 模拟器访问本机后端请使用：`http://10.0.2.2:38000/`
 
 ---
 
@@ -234,29 +234,29 @@ chmod +x scripts/setup_models.sh
 cd server
 cp .env.example .env
 pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 0.0.0.0 --port 38000
 ```
 
 ### 4. 测试已实现的API
 ```bash
 # 背景移除 (已实现 ✅)
-curl -X POST "http://localhost:8000/api/v1/reconstruction/remove-background" \
+curl -X POST "http://localhost:38000/api/v1/reconstruction/remove-background" \
   -F "image=@test.jpg"
 
 # VLM分析 (已实现 ✅)
-curl -X POST "http://localhost:8000/api/v1/retrieval/analyze" \
+curl -X POST "http://localhost:38000/api/v1/retrieval/analyze" \
   -F "image=@room.jpg" \
   -F "voice_command=这里放个落地灯"
 
 # 3DGS 生成（真实 PLY ✅，支持尺寸参数）
-curl -X POST "http://localhost:8000/api/v1/reconstruction/pipeline" \
+curl -X POST "http://localhost:38000/api/v1/reconstruction/pipeline" \
    -F "image=@test.jpg" \
    -F "width=30" \
    -F "height=50" \
    -F "length=20"
 
 # 商品检索
-curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
+curl -X POST "http://localhost:38000/api/v1/retrieval/search" \
    -H "Content-Type: application/json" \
    -d '{"query": "北欧风落地灯", "limit": 5}'
 ```
@@ -284,7 +284,7 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
 ### 具体操作流程（一步一步照做）
 
 1. **创建服务器并开放端口**
-   - 安全组放行：`22`（SSH）、`80`、`443`、`8000`（若暂时不走 Nginx）
+   - 安全组放行：`22`（SSH）、`80`、`443`、`38000`（若暂时不走 Nginx）
    - 登录服务器后建议先更新系统
    ```bash
    sudo apt update && sudo apt -y upgrade
@@ -323,12 +323,12 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
    ```bash
    cd /path/to/RealityLink/server
    source .venv/bin/activate
-   uvicorn app.main:app --host 0.0.0.0 --port 8000
+   uvicorn app.main:app --host 0.0.0.0 --port 38000
    ```
 
 7. **验收接口**
    ```bash
-   curl http://127.0.0.1:8000/api/v1/health
+   curl http://127.0.0.1:38000/api/v1/health
    ```
    返回 `status=healthy` 再继续。
 
@@ -343,7 +343,7 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
    User=ubuntu
    WorkingDirectory=/home/ubuntu/RealityLink/server
    Environment="PYTHONUNBUFFERED=1"
-   ExecStart=/home/ubuntu/RealityLink/server/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+   ExecStart=/home/ubuntu/RealityLink/server/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 38000
    Restart=always
    RestartSec=5
 
@@ -359,7 +359,7 @@ curl -X POST "http://localhost:8000/api/v1/retrieval/search" \
    ```
 
 9. **（可选但推荐）前置 Nginx + HTTPS**
-   - 将域名反代到 `127.0.0.1:8000`
+   - 将域名反代到 `127.0.0.1:38000`
    - 用 certbot 配 TLS 证书
 
 10. **Android 连接云端**
@@ -518,15 +518,15 @@ android/
 打开 `android/app/src/main/java/com/realitylink/network/ApiClient.kt`，修改：
 
 ```kotlin
-private const val BASE_URL = "http://10.0.2.2:8000/"  // 默认值
+private const val BASE_URL = "http://10.0.2.2:38000/"  // 默认值
 ```
 
 **修改为**：
-- **模拟器访问本机**: `http://10.0.2.2:8000/`
-- **真机访问局域网电脑**: `http://192.168.x.x:8000/` (替换为你的电脑IP)
+- **模拟器访问本机**: `http://10.0.2.2:38000/`
+- **真机访问局域网电脑**: `http://192.168.x.x:38000/` (替换为你的电脑IP)
   - Windows 查看IP: `ipconfig`
   - Mac/Linux 查看IP: `ifconfig`
-- **真机访问云服务器**: `http://你的服务器IP:8000/`
+- **真机访问云服务器**: `http://你的服务器IP:38000/`
 
 > **当前配置**：项目默认配置为真机调试模式，BASE_URL 已设置为局域网 IP。如需切换回模拟器，请修改 `ApiClient.kt` 中的 `BASE_URL`。
 

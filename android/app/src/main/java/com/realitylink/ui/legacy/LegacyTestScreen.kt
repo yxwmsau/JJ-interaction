@@ -237,7 +237,11 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
             putExtra(RecognizerIntent.EXTRA_PROMPT, "说出你的需求，比如：这里放个落地灯")
         }
-        speechLauncher.launch(intent)
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: Exception) {
+            voiceText = "该设备不支持语音识别，请直接在文本框输入"
+        }
     }
 
     fun runAnalyze() {

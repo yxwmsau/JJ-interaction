@@ -18,7 +18,7 @@ from loguru import logger
 import sys
 
 from app.config import settings
-from app.routers import retrieval, reconstruction, agent, health
+from app.routers import retrieval, reconstruction, agent, health, asr
 
 
 # Configure logging
@@ -95,6 +95,7 @@ app.include_router(health.router, prefix="/api/v1", tags=["Health"])
 app.include_router(retrieval.router, prefix="/api/v1/retrieval", tags=["Phase 1: Retrieval"])
 app.include_router(reconstruction.router, prefix="/api/v1/reconstruction", tags=["Phase 2: 3D Reconstruction"])
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Phase 4: Agent"])
+app.include_router(asr.router, prefix="/api/v1/asr", tags=["ASR: 语音转文字"])
 
 # Mount outputs for static access (e.g. for AR models)
 outputs_dir = Path(settings.model_base_path) / "outputs"

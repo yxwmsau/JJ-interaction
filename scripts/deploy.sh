@@ -49,7 +49,7 @@ deploy_server() {
 # RealityLink Server Configuration
 DEBUG=true
 HOST=0.0.0.0
-PORT=8000
+PORT=38000
 
 # Model paths
 MODEL_BASE_PATH=./models
