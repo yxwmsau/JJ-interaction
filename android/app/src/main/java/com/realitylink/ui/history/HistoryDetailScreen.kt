@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -55,6 +56,22 @@ fun HistoryDetailScreen(
     }
 
     val candidates = extractCandidates(record.rawResult)
+
+    LaunchedEffect(record.id) {
+        val products = candidates.map {
+            CandidateProduct(
+                title = it.title,
+                platform = it.platform,
+                productUrl = it.productUrl,
+                imageUrl = it.imageUrl,
+                priceCny = it.priceCny.toDoubleOrNull(),
+                widthCm = it.widthCm,
+                heightCm = it.heightCm,
+                depthCm = it.depthCm,
+            )
+        }
+        viewModel.precheckHistoryCandidates(products)
+    }
 
     Scaffold(
         topBar = {
@@ -128,6 +145,9 @@ fun HistoryDetailScreen(
                 }
 
                 items(candidates) { c ->
+                    val hintKey = historyCandidateHintKey(c)
+                    val isChecking = state.historyCacheCheckingKeys.contains(hintKey)
+                    val cacheHint = state.historyCacheHints[hintKey]
                     Card(modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)) {
@@ -176,7 +196,13 @@ fun HistoryDetailScreen(
                                     )
                                 }
                             ) {
-                                Text("重新3D建模")
+                                val btnText = when {
+                                    isChecking -> "重新3D建模（检测中...）"
+                                    cacheHint == true -> "重新3D建模（预计秒开）"
+                                    cacheHint == false -> "重新3D建模（需建模）"
+                                    else -> "重新3D建模"
+                                }
+                                Text(btnText)
                             }
                         }
                     }
@@ -185,6 +211,15 @@ fun HistoryDetailScreen(
             }
         }
     }
+}
+
+private fun historyCandidateHintKey(c: HistoryCandidate): String {
+    return listOf(
+        c.imageUrl.trim(),
+        c.widthCm?.toString().orEmpty(),
+        c.heightCm?.toString().orEmpty(),
+        c.depthCm?.toString().orEmpty(),
+    ).joinToString("|")
 }
 
 private fun extractCandidates(raw: Map<String, Any>): List<HistoryCandidate> {

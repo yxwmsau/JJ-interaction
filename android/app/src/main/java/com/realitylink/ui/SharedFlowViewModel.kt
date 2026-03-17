@@ -76,6 +76,8 @@ data class FlowState(
     val selectedHistoryRecord: UserHistoryRecord? = null,
     val historyLoading: Boolean = false,
     val historyError: String? = null,
+    val historyCacheHints: Map<String, Boolean> = emptyMap(),
+    val historyCacheCheckingKeys: Set<String> = emptySet(),
 
     // Step 1
     val sceneImageBytes: ByteArray? = null,
@@ -104,6 +106,7 @@ data class FlowState(
     val reconstructionTaskId: String? = null,
     val modelLocalPath: String? = null,
     val reconstructionError: String? = null,
+    val reconstructionCacheHit: Boolean = false,
 
     // Step 5
     val selectedPlatforms: List<String> = listOf("taobao"),
@@ -132,6 +135,8 @@ data class FlowState(
             selectedHistoryRecord == other.selectedHistoryRecord &&
             historyLoading == other.historyLoading &&
             historyError == other.historyError &&
+            historyCacheHints == other.historyCacheHints &&
+            historyCacheCheckingKeys == other.historyCacheCheckingKeys &&
                 sceneImageBytes.contentEquals(other.sceneImageBytes) &&
                 voiceCommand == other.voiceCommand &&
                 styleDetected == other.styleDetected &&
@@ -154,6 +159,7 @@ data class FlowState(
                 reconstructionTaskId == other.reconstructionTaskId &&
                 modelLocalPath == other.modelLocalPath &&
                 reconstructionError == other.reconstructionError &&
+                reconstructionCacheHit == other.reconstructionCacheHit &&
                 selectedPlatforms == other.selectedPlatforms &&
                 agentTaskId == other.agentTaskId &&
                 agentStatus == other.agentStatus &&
@@ -244,12 +250,58 @@ class SharedFlowViewModel : ViewModel() {
     }
 
     fun goToHistory() {
-        _state.value = _state.value.copy(currentScreen = FlowScreen.History, selectedHistoryRecord = null)
+        _state.value = _state.value.copy(
+            currentScreen = FlowScreen.History,
+            selectedHistoryRecord = null,
+            historyCacheHints = emptyMap(),
+            historyCacheCheckingKeys = emptySet(),
+        )
         loadHistory()
     }
 
     fun openHistoryDetail(item: UserHistoryRecord) {
-        _state.value = _state.value.copy(currentScreen = FlowScreen.HistoryDetail, selectedHistoryRecord = item)
+        _state.value = _state.value.copy(
+            currentScreen = FlowScreen.HistoryDetail,
+            selectedHistoryRecord = item,
+            historyCacheHints = emptyMap(),
+            historyCacheCheckingKeys = emptySet(),
+        )
+    }
+
+    fun precheckHistoryCandidates(candidates: List<CandidateProduct>) {
+        viewModelScope.launch {
+            for (candidate in candidates) {
+                val imageUrl = candidate.imageUrl?.trim().orEmpty()
+                if (imageUrl.isBlank()) continue
+
+                val key = historyCandidateKey(candidate)
+                val s = _state.value
+                if (s.historyCacheHints.containsKey(key) || s.historyCacheCheckingKeys.contains(key)) {
+                    continue
+                }
+
+                _state.value = _state.value.copy(
+                    historyCacheCheckingKeys = _state.value.historyCacheCheckingKeys + key,
+                )
+
+                try {
+                    val imageUrlBody = imageUrl.toRequestBody("text/plain".toMediaTypeOrNull())
+                    val wBody = candidate.widthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                    val hBody = candidate.heightCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                    val lBody = candidate.depthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+                    val result = repo.checkReconstructionCache(imageUrlBody, wBody, hBody, lBody)
+                    val hit = result.getOrNull()?.cacheHit == true
+                    _state.value = _state.value.copy(
+                        historyCacheHints = _state.value.historyCacheHints + (key to hit),
+                        historyCacheCheckingKeys = _state.value.historyCacheCheckingKeys - key,
+                    )
+                } catch (_: Exception) {
+                    _state.value = _state.value.copy(
+                        historyCacheCheckingKeys = _state.value.historyCacheCheckingKeys - key,
+                    )
+                }
+            }
+        }
     }
 
     // ── Auth/Profile/History ───────────────────────────────────
@@ -563,6 +615,7 @@ class SharedFlowViewModel : ViewModel() {
             reconstructionTaskId = null,
             modelLocalPath = null,
             reconstructionError = null,
+            reconstructionCacheHit = false,
         )
     }
 
@@ -579,6 +632,7 @@ class SharedFlowViewModel : ViewModel() {
             reconstructionStage = "uploading",
             reconstructionProgress = 0.1f,
             reconstructionError = null,
+            reconstructionCacheHit = false,
         )
         viewModelScope.launch {
             reconstructionProgressJob?.cancel()
@@ -598,6 +652,7 @@ class SharedFlowViewModel : ViewModel() {
                         reconstructionStage = "done",
                         reconstructionProgress = 1f,
                         reconstructionTaskId = resp.taskId,
+                        reconstructionCacheHit = (resp.cacheHit == true || resp.status == "completed_cached"),
                     )
                 }.onFailure { e ->
                     _state.value = _state.value.copy(
@@ -834,4 +889,13 @@ private fun buildLightingSummary(
         temperature?.let { "色温：$it" },
         issues.takeIf { it.isNotEmpty() }?.joinToString(prefix = "问题：", separator = " / "),
     ).joinToString("  ")
+}
+
+private fun historyCandidateKey(candidate: CandidateProduct): String {
+    return listOf(
+        candidate.imageUrl?.trim().orEmpty(),
+        candidate.widthCm?.toString().orEmpty(),
+        candidate.heightCm?.toString().orEmpty(),
+        candidate.depthCm?.toString().orEmpty(),
+    ).joinToString("|")
 }

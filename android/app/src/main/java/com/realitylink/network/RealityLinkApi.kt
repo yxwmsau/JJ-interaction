@@ -108,6 +108,16 @@ interface RealityLinkApi {
         @Part("length") length: RequestBody? = null
     ): Response<ReconstructionResponse>
 
+    @Multipart
+    @POST("api/v1/reconstruction/cache-check")
+    suspend fun checkReconstructionCache(
+        @Part image: MultipartBody.Part? = null,
+        @Part("image_url") imageUrl: RequestBody? = null,
+        @Part("width") width: RequestBody? = null,
+        @Part("height") height: RequestBody? = null,
+        @Part("length") length: RequestBody? = null
+    ): Response<ReconstructionCacheCheckResponse>
+
     /**
      * 智能去背
      */
@@ -226,7 +236,14 @@ data class ReconstructionResponse(
     val status: String,
     val modelUrl: String?,
     val previewUrl: String?,
-    val processingTimeMs: Int?
+    val processingTimeMs: Int?,
+    val cacheHit: Boolean? = null,
+)
+
+data class ReconstructionCacheCheckResponse(
+    val cacheHit: Boolean,
+    val cacheTaskId: String? = null,
+    val modelUrl: String? = null,
 )
 
 data class MultiviewResponse(

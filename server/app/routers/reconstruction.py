@@ -24,6 +24,57 @@ from app.config import settings
 router = APIRouter()
 
 
+def _build_dimensions(width: Optional[str], height: Optional[str], length: Optional[str]) -> Dict[str, Optional[str]]:
+    return {
+        "width": width,
+        "height": height,
+        "length": length,
+    }
+
+
+def _build_phase3_extra() -> Dict[str, object]:
+    return {
+        "zero123_steps": settings.zero123_num_inference_steps,
+        "zero123_guidance": settings.zero123_guidance_scale,
+        "zero123_rounds": settings.zero123_num_rounds,
+        "view_selector_enabled": settings.view_selector_enabled,
+        "view_selector_num_output_views": settings.view_selector_num_output_views,
+        "lgm_view_indices": settings.lgm_view_indices,
+    }
+
+
+async def _resolve_input_image_bytes(
+    image: Optional[UploadFile],
+    image_url: Optional[str],
+    *,
+    log_prefix: str,
+) -> tuple[bytes, Optional[str]]:
+    if image is not None:
+        logger.info(f"{log_prefix} for upload file: {image.filename}")
+        return await image.read(), image_url
+
+    if image_url:
+        # Server-side download: strip double-proxy if URL points to our own proxy endpoint
+        from urllib.parse import urlparse, parse_qs, unquote
+
+        parsed = urlparse(image_url)
+        qs = parse_qs(parsed.query)
+        real_url = image_url
+        if "/api/v1/retrieval/image" in parsed.path and "url" in qs:
+            real_url = unquote(qs["url"][0])
+
+        logger.info(f"{log_prefix} via URL: {real_url}")
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                resp = await client.get(real_url, headers={"User-Agent": "Mozilla/5.0"})
+                resp.raise_for_status()
+                return resp.content, image_url
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to download image from URL: {e}")
+
+    raise HTTPException(status_code=422, detail="Provide either 'image' file or 'image_url'")
+
+
 async def _remove_background_for_views(bg_service, views: List[bytes]) -> tuple[List[bytes], int]:
     """Best-effort background removal for generated view images."""
     cleaned: List[bytes] = []
@@ -55,6 +106,7 @@ class ReconstructionResponse(BaseModel):
     preview_url: Optional[str] = None
     processing_time_ms: Optional[int] = None
     dimensions: Optional[Dict[str, Optional[str]]] = None
+    cache_hit: bool = False
 
 
 class PipelineStatusResponse(BaseModel):
@@ -63,6 +115,49 @@ class PipelineStatusResponse(BaseModel):
     stage: str  # background_removal / multiview_generation / gaussian_generation
     progress: float
     eta_seconds: Optional[int] = None
+
+
+class CacheCheckResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    cache_hit: bool
+    cache_task_id: Optional[str] = None
+    model_url: Optional[str] = None
+
+
+@router.post("/cache-check", response_model=CacheCheckResponse)
+async def check_phase3_cache(
+    image: Optional[UploadFile] = File(None, description="原始商品图片"),
+    image_url: Optional[str] = Form(None, description="商品图片URL（与image二选一）"),
+    width: Optional[str] = Form(None, description="Physical width"),
+    height: Optional[str] = Form(None, description="Physical height"),
+    length: Optional[str] = Form(None, description="Physical length/depth"),
+):
+    """Fast cache probe for history-detail UX (no model generation)."""
+    from app.services.phase3_cache import get_phase3_cache_service
+
+    image_bytes, _ = await _resolve_input_image_bytes(
+        image,
+        image_url,
+        log_prefix="Checking phase3 cache",
+    )
+    dimensions = _build_dimensions(width, height, length)
+
+    cache_service = get_phase3_cache_service()
+    cache_key = cache_service.build_cache_key(
+        image_bytes=image_bytes,
+        dimensions=dimensions,
+        engine="lgm",
+        extra=_build_phase3_extra(),
+    )
+    cached = cache_service.get_cached_ply(cache_key)
+    if cached is None:
+        return CacheCheckResponse(cache_hit=False, cache_task_id=cache_key, model_url=None)
+
+    return CacheCheckResponse(
+        cache_hit=True,
+        cache_task_id=cache_key,
+        model_url=f"/api/v1/reconstruction/download/{cache_key}?format=ply",
+    )
 
 
 @router.post("/remove-background")
@@ -119,6 +214,7 @@ async def generate_multiview(
     性能: ~2s on A100
     """
     from app.services.multiview_generation import get_multiview_service
+    from app.services.background_removal import get_background_removal_service
 
     logger.info(f"Generating {num_views} views for: {image.filename}")
     start_time = time.time()
@@ -198,28 +294,37 @@ async def full_pipeline(
     from app.services.multiview_generation import get_multiview_service
     from app.services.gaussian_generation import get_gaussian_service
     from app.services.view_selection import get_view_selection_service
+    from app.services.phase3_cache import get_phase3_cache_service
 
-    if image is not None:
-        logger.info(f"Starting full reconstruction pipeline for: {image.filename}")
-        image_bytes = await image.read()
-    elif image_url:
-        # Server-side download: strip double-proxy if URL points to our own proxy endpoint
-        from urllib.parse import urlparse, parse_qs, unquote
-        parsed = urlparse(image_url)
-        qs = parse_qs(parsed.query)
-        real_url = image_url
-        if "/api/v1/retrieval/image" in parsed.path and "url" in qs:
-            real_url = unquote(qs["url"][0])
-        logger.info(f"Starting full reconstruction pipeline via URL: {real_url}")
-        try:
-            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-                resp = await client.get(real_url, headers={"User-Agent": "Mozilla/5.0"})
-                resp.raise_for_status()
-                image_bytes = resp.content
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to download image from URL: {e}")
-    else:
-        raise HTTPException(status_code=422, detail="Provide either 'image' file or 'image_url'")
+    image_bytes, original_image_url = await _resolve_input_image_bytes(
+        image,
+        image_url,
+        log_prefix="Starting full reconstruction pipeline",
+    )
+
+    dimensions = _build_dimensions(width, height, length)
+
+    cache_service = get_phase3_cache_service()
+    cache_key = cache_service.build_cache_key(
+        image_bytes=image_bytes,
+        dimensions=dimensions,
+        engine="lgm",
+        extra=_build_phase3_extra(),
+    )
+
+    cached_ply = cache_service.get_cached_ply(cache_key)
+    if cached_ply is not None:
+        cache_service.record_hit(cache_key)
+        logger.info(f"Phase3 cache hit: key={cache_key}, ply={cached_ply}")
+        return ReconstructionResponse(
+            task_id=cache_key,
+            status="completed_cached",
+            model_url=f"/api/v1/reconstruction/download/{cache_key}?format=ply",
+            preview_url=None,
+            processing_time_ms=1,
+            dimensions=dimensions,
+            cache_hit=True,
+        )
 
     start_time = time.time()
     task_id = f"pipe_{uuid4().hex[:12]}"
@@ -229,11 +334,6 @@ async def full_pipeline(
     output_root.mkdir(parents=True, exist_ok=True)
 
     # Save dimensions metadata
-    dimensions = {
-        "width": width, 
-        "height": height, 
-        "length": length
-    }
     (output_root / "dimensions.json").write_text(json.dumps(dimensions))
 
     # 1) Background removal
@@ -416,6 +516,22 @@ async def full_pipeline(
     gs_service = get_gaussian_service()
     await gs_service.generate_gaussians(best_selected_images, output_format="ply", task_id=task_id)
 
+    # Save/refresh phase3 cache copy for fast reuse next time.
+    try:
+        source_ply = Path(settings.model_base_path) / "outputs" / task_id / f"{task_id}.ply"
+        if source_ply.exists():
+            cache_service.register_generated(
+                cache_key=cache_key,
+                source_task_id=task_id,
+                source_ply_path=source_ply,
+                dimensions=dimensions,
+                image_sha256=cache_service.hash_image(image_bytes),
+                image_url=original_image_url,
+            )
+            logger.info(f"Phase3 cache updated: key={cache_key}")
+    except Exception as exc:
+        logger.warning(f"Phase3 cache register failed: {exc}")
+
     processing_time = int((time.time() - start_time) * 1000)
     
     # Use static URL slightly preferable for file downloads if mounted, 
@@ -428,7 +544,8 @@ async def full_pipeline(
         model_url=f"/api/v1/reconstruction/download/{task_id}?format=ply",
         preview_url=None,
         processing_time_ms=processing_time,
-        dimensions=dimensions
+        dimensions=dimensions,
+        cache_hit=False,
     )
 
 
@@ -464,7 +581,11 @@ async def download_model(task_id: str, format: str = "ply"):
         if alt_path.exists():
             output_path = alt_path
         else:
-            raise HTTPException(status_code=404, detail="Model not found")
+            phase3_path = Path(settings.artifact_base_dir) / "phase3" / task_id / f"model.{format}"
+            if phase3_path.exists():
+                output_path = phase3_path
+            else:
+                raise HTTPException(status_code=404, detail="Model not found")
 
     media_type = "application/octet-stream"
     if format.lower() == "ply":

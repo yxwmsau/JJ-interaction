@@ -30,6 +30,13 @@ interface RealityLinkRepository {
         length: RequestBody? = null
     ): Result<ReconstructionResponse>
 
+    suspend fun checkReconstructionCache(
+        imageUrl: RequestBody? = null,
+        width: RequestBody? = null,
+        height: RequestBody? = null,
+        length: RequestBody? = null,
+    ): Result<ReconstructionCacheCheckResponse>
+
     suspend fun transcribeAudio(audioPart: MultipartBody.Part): Result<String>
 
     suspend fun register(request: RegisterRequest): Result<AuthResponse>
@@ -106,6 +113,21 @@ class RealRealityLinkRepository(
     ): Result<ReconstructionResponse> {
         return runCatching {
             val resp = api.reconstructPipeline(image, imageUrl, width, height, length)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!
+        }
+    }
+
+    override suspend fun checkReconstructionCache(
+        imageUrl: RequestBody?,
+        width: RequestBody?,
+        height: RequestBody?,
+        length: RequestBody?,
+    ): Result<ReconstructionCacheCheckResponse> {
+        return runCatching {
+            val resp = api.checkReconstructionCache(null, imageUrl, width, height, length)
             if (!resp.isSuccessful || resp.body() == null) {
                 throw IllegalStateException("HTTP ${resp.code()}")
             }
@@ -286,6 +308,22 @@ class FakeRealityLinkRepository : RealityLinkRepository {
                 modelUrl = null,
                 previewUrl = null,
                 processingTimeMs = null,
+                cacheHit = false,
+            ),
+        )
+    }
+
+    override suspend fun checkReconstructionCache(
+        imageUrl: RequestBody?,
+        width: RequestBody?,
+        height: RequestBody?,
+        length: RequestBody?,
+    ): Result<ReconstructionCacheCheckResponse> {
+        return Result.success(
+            ReconstructionCacheCheckResponse(
+                cacheHit = false,
+                cacheTaskId = null,
+                modelUrl = null,
             ),
         )
     }

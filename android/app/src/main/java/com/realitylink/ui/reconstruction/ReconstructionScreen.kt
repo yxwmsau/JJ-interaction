@@ -140,6 +140,16 @@ fun ReconstructionScreen(
                 textAlign = TextAlign.Center,
             )
 
+            if (state.reconstructionStage == "done" && state.reconstructionCacheHit) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "已复用历史模型（Phase3缓存命中）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
             if (state.reconstructionError != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
