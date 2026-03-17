@@ -326,7 +326,6 @@ class Settings(BaseSettings):
     # -------------------- Path normalization --------------------
     @field_validator(
         "artifact_base_dir",
-        "rainforest_fallback_artifact_dir",
         "model_base_path",
         "birefnet_model",
         "rmbg_model",

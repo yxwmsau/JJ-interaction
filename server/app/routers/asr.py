@@ -12,10 +12,17 @@ import tempfile
 from pathlib import Path
 
 import httpx
-from dashscope import Files
-from dashscope.audio.asr import Transcription
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from loguru import logger
+
+try:
+    from dashscope import Files
+    from dashscope.audio.asr import Transcription
+    _DASHSCOPE_AVAILABLE = True
+except Exception:  # pragma: no cover - environment-dependent optional dependency
+    Files = None
+    Transcription = None
+    _DASHSCOPE_AVAILABLE = False
 
 from app.config import settings
 
@@ -64,6 +71,9 @@ async def transcribe_audio(audio: UploadFile = File(...)):
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="音频文件为空")
+
+    if not _DASHSCOPE_AVAILABLE:
+        raise HTTPException(status_code=503, detail="ASR 依赖 dashscope 未安装，当前环境不可用")
 
     if not settings.llm_api_key:
         raise HTTPException(status_code=500, detail="未配置 LLM_API_KEY，无法调用 ASR 服务")
