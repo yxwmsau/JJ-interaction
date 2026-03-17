@@ -41,6 +41,43 @@ def _resolve_repo_relative_path(raw: str) -> str:
     return str((_repo_root() / p).resolve())
 
 
+def _resolve_hf_cache_snapshot(raw: str) -> str:
+    """Resolve a Hub repo id to a local cached snapshot path when available."""
+
+    v = os.path.expandvars(str(raw)).strip()
+    if not v or "/" not in v:
+        return v
+
+    cache_root = os.getenv("HUGGINGFACE_HUB_CACHE")
+    if not cache_root:
+        hf_home = os.getenv("HF_HOME")
+        if hf_home:
+            cache_root = str(Path(hf_home) / "hub")
+    if not cache_root:
+        cache_root = str(Path.home() / ".cache" / "huggingface" / "hub")
+
+    org, name = v.split("/", 1)
+    repo_dir = Path(cache_root) / f"models--{org}--{name}"
+    if not repo_dir.exists():
+        return v
+
+    refs_main = repo_dir / "refs" / "main"
+    if refs_main.exists():
+        revision = refs_main.read_text(encoding="utf-8").strip()
+        if revision:
+            snapshot = repo_dir / "snapshots" / revision
+            if snapshot.exists():
+                return str(snapshot)
+
+    snapshots_dir = repo_dir / "snapshots"
+    if snapshots_dir.exists():
+        snapshots = sorted([p for p in snapshots_dir.iterdir() if p.is_dir()])
+        if snapshots:
+            return str(snapshots[-1])
+
+    return v
+
+
 def _maybe_resolve_local_path_or_keep_id(raw: str) -> str:
     """For settings that may be a local path OR a HF repo id.
 
@@ -57,7 +94,10 @@ def _maybe_resolve_local_path_or_keep_id(raw: str) -> str:
         return str(p) if p.exists() else v
 
     candidate = _repo_root() / p
-    return str(candidate.resolve()) if candidate.exists() else v
+    if candidate.exists():
+        return str(candidate.resolve())
+
+    return _resolve_hf_cache_snapshot(v)
 
 
 def _default_device() -> str:
@@ -94,7 +134,7 @@ class Settings(BaseSettings):
     app_name: str = "RealityLink Server"
     debug: bool = True
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = 38000
 
     # ==================== External LLM API (Vision+Text) ====================
     # Use an OpenAI-compatible endpoint to avoid running local heavyweight VLM.
@@ -166,6 +206,12 @@ class Settings(BaseSettings):
     zero123_num_inference_steps: int = 40
     zero123_guidance_scale: float = 4.0
     zero123_prompt: str = "high quality product photo"
+    # Multi-round sampling to reduce single-run randomness.
+    zero123_num_rounds: int = 3
+    # Optional base seed for reproducibility; per-round seed = base_seed + round_index.
+    zero123_seed_base: Optional[int] = None
+    # If > 0 and selector score reaches this value, stop rounds early.
+    zero123_early_stop_subset_score: float = 0.0
     # Preprocess: crop using alpha bbox (for RMBG/BiRefNet outputs) and pad to square
     zero123_alpha_crop: bool = True
     zero123_alpha_threshold: int = 8
@@ -188,6 +234,27 @@ class Settings(BaseSettings):
     # Zero123++ 默认 6 视角，但 LGM 默认吃 4 视角；这里配置选取哪些索引喂给 LGM
     # 例如："0,1,2,3" 或 "0,2,3,5"
     lgm_view_indices: str = "0,1,2,3"
+
+    # ==================== View Arbitration ====================
+    # 在 Zero123++ 与 LGM 之间增加一层语义/几何仲裁，筛掉明显幻觉视图。
+    view_selector_enabled: bool = True
+    view_selector_fail_open: bool = True
+    view_selector_num_output_views: int = 4
+    view_selector_semantic_model: str = Field(
+        default_factory=lambda: os.getenv(
+            "VIEW_SELECTOR_SEMANTIC_MODEL",
+            str(_DEFAULT_MODEL_BASE / "siglip-base-patch16-224"),
+        )
+    )
+    view_selector_semantic_fallback_model: str = Field(
+        default_factory=lambda: os.getenv("VIEW_SELECTOR_SEMANTIC_FALLBACK_MODEL", "openai/clip-vit-base-patch32")
+    )
+    view_selector_semantic_threshold: float = 0.18
+    view_selector_geometry_threshold: float = 0.35
+    view_selector_pairwise_semantic_weight: float = 0.20
+    view_selector_pairwise_geometry_weight: float = 0.20
+    view_selector_diversity_weight: float = 0.10
+    view_selector_depth_hist_bins: int = 16
 
     # Apple SHARP (待开源)
     sharp_model: str = "apple/sharp"
@@ -216,6 +283,14 @@ class Settings(BaseSettings):
 
     # Optional fallback (older downloads)
     depth_model_v2_small: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "depth-anything-v2-small"))
+
+    # Hugging Face transformers-compatible fallback for the selector depth pass.
+    depth_model_hf: str = Field(
+        default_factory=lambda: os.getenv(
+            "DEPTH_MODEL_HF",
+            str(_DEFAULT_MODEL_BASE / "depth-anything-v2-small-hf"),
+        )
+    )
 
     # Repo id (for reference / download scripts)
     depth_anything_3_model: str = "depth-anything/Depth-Anything-V3"
@@ -251,6 +326,7 @@ class Settings(BaseSettings):
     # -------------------- Path normalization --------------------
     @field_validator(
         "artifact_base_dir",
+        "rainforest_fallback_artifact_dir",
         "model_base_path",
         "birefnet_model",
         "rmbg_model",
@@ -278,6 +354,22 @@ class Settings(BaseSettings):
             # - HF repo id (e.g., sudo-ai/zero123plus-v1.2)
             return _maybe_resolve_local_path_or_keep_id(v)
         return v
+
+    @field_validator(
+        "view_selector_semantic_model",
+        "view_selector_semantic_fallback_model",
+        "depth_model_hf",
+        "depth_anything_3_model",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_view_selector_models(cls, v):
+        if v is None:
+            return v
+        if isinstance(v, str):
+            return _maybe_resolve_local_path_or_keep_id(v)
+        return v
+
     gaussian_output_format: str = "ply"  # ply / splat
 
     # Performance

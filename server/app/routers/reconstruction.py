@@ -7,14 +7,15 @@ Phase 2: Instant 3D Reconstruction Router
 - Zero123++ v1.2: 多视角幻觉生成
 - LGM: 3D高斯模型生成
 """
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, Dict
 from loguru import logger
 import io
-import time
+import httpx
 import json
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -91,6 +92,7 @@ async def generate_multiview(
     guidance_scale: float = settings.zero123_guidance_scale,
     num_inference_steps: int = settings.zero123_num_inference_steps,
     prompt: str = settings.zero123_prompt,
+    seed: Optional[int] = None,
 ):
     """
     Phase 2.2: 多视角幻觉生成 (Zero123++)
@@ -119,6 +121,7 @@ async def generate_multiview(
         guidance_scale=guidance_scale,
         num_inference_steps=num_inference_steps,
         prompt=prompt,
+        seed=seed,
     )
 
     view_entries = []
@@ -151,46 +154,11 @@ async def get_multiview_image(task_id: str, index: int):
     return FileResponse(str(view_path), media_type="image/png")
 
 
-@router.post("/generate-3dgs", response_model=ReconstructionResponse)
-async def generate_3dgs(
-    image: UploadFile = File(..., description="去背后的商品图片（或多视角图）"),
-    config: Optional[str] = None,
-):
-    """
-    Phase 2.3: 3D高斯生成 (LGM)
-
-    将多视角图输入LGM，直接回归3D高斯原语参数。
-    输出.ply格式的3DGS文件，可直接用于移动端渲染。
-
-    技术: LGM (Large Multi-View Gaussian Model)
-    输出: 3DGS .ply文件 (位置/协方差/颜色/不透明度)
-    性能: ~5s on A100
-    优势: 金属光泽、玻璃通透感、布艺毛绒感表现优异
-    """
-    from app.services.gaussian_generation import get_gaussian_service
-
-    logger.info(f"Generating 3DGS for: {image.filename}")
-    start_time = time.time()
-
-    image_bytes = await image.read()
-    task_id = f"gs_{uuid4().hex[:12]}"
-
-    service = get_gaussian_service()
-    await service.generate_from_single_image(image_bytes, task_id=task_id)
-
-    processing_time = int((time.time() - start_time) * 1000)
-    return ReconstructionResponse(
-        task_id=task_id,
-        status="completed",
-        model_url=f"/api/v1/reconstruction/download/{task_id}?format=ply",
-        preview_url=None,
-        processing_time_ms=processing_time,
-    )
-
-
 @router.post("/pipeline", response_model=ReconstructionResponse)
 async def full_pipeline(
-    image: UploadFile = File(..., description="原始商品图片"),
+    request: Request,
+    image: Optional[UploadFile] = File(None, description="原始商品图片"),
+    image_url: Optional[str] = Form(None, description="商品图片URL（与image二选一）"),
     width: Optional[str] = Form(None, description="Physical width"),
     height: Optional[str] = Form(None, description="Physical height"),
     length: Optional[str] = Form(None, description="Physical length/depth"),
@@ -200,6 +168,7 @@ async def full_pipeline(
 
     一键完成: 去背 -> 多视角生成 -> 3DGS生成
     同时接收商品尺寸信息，用于AR真实比例展示。
+    支持上传文件或传入 image_url 由服务器代下载。
 
     总耗时: ~8s (云端GPU)
     输出: 可直接用于AR渲染的.ply文件
@@ -207,11 +176,31 @@ async def full_pipeline(
     from app.services.background_removal import get_background_removal_service
     from app.services.multiview_generation import get_multiview_service
     from app.services.gaussian_generation import get_gaussian_service
+    from app.services.view_selection import get_view_selection_service
 
-    logger.info(f"Starting full reconstruction pipeline for: {image.filename}")
+    if image is not None:
+        logger.info(f"Starting full reconstruction pipeline for: {image.filename}")
+        image_bytes = await image.read()
+    elif image_url:
+        # Server-side download: strip double-proxy if URL points to our own proxy endpoint
+        from urllib.parse import urlparse, parse_qs, unquote
+        parsed = urlparse(image_url)
+        qs = parse_qs(parsed.query)
+        real_url = image_url
+        if "/api/v1/retrieval/image" in parsed.path and "url" in qs:
+            real_url = unquote(qs["url"][0])
+        logger.info(f"Starting full reconstruction pipeline via URL: {real_url}")
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                resp = await client.get(real_url, headers={"User-Agent": "Mozilla/5.0"})
+                resp.raise_for_status()
+                image_bytes = resp.content
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to download image from URL: {e}")
+    else:
+        raise HTTPException(status_code=422, detail="Provide either 'image' file or 'image_url'")
+
     start_time = time.time()
-
-    image_bytes = await image.read()
     task_id = f"pipe_{uuid4().hex[:12]}"
     
     # Ensure output directory exists
@@ -230,20 +219,171 @@ async def full_pipeline(
     bg_service = get_background_removal_service()
     rgba_bytes = await bg_service.remove_background(image_bytes)
 
-    # 2) Multi-view generation
-    mv_service = get_multiview_service()
-    # Zero123++ needs RGBA
-    mv_images = await mv_service.generate_views(rgba_bytes, num_views=6)
-
-    # Save multiview images for debugging/inspection
+    # 2) Multi-round multi-view generation + arbitration
     mv_dir = output_root / "multiview"
+    rounds_dir = output_root / "multiview_rounds"
     mv_dir.mkdir(parents=True, exist_ok=True)
-    for idx, b in enumerate(mv_images):
+    rounds_dir.mkdir(parents=True, exist_ok=True)
+
+    mv_service = get_multiview_service()
+    selector = get_view_selection_service() if settings.view_selector_enabled else None
+
+    num_rounds = max(1, int(getattr(settings, "zero123_num_rounds", 1)))
+    base_seed = getattr(settings, "zero123_seed_base", None)
+    early_stop_subset_score = float(getattr(settings, "zero123_early_stop_subset_score", 0.0))
+    total_input_views = max(1, int(getattr(settings, "view_selector_num_output_views", 4)))
+
+    best_subset_score = float("-inf")
+    best_round_index = -1
+    best_round_seed = None
+    best_mv_images = []
+    best_selected_generated_indices = []
+    best_selected_images = [rgba_bytes]
+    best_selection = None
+    round_summaries = []
+
+    for round_idx in range(num_rounds):
+        round_seed = (int(base_seed) + round_idx) if base_seed is not None else None
+        mv_images = await mv_service.generate_views(
+            rgba_bytes,
+            num_views=6,
+            seed=round_seed,
+        )
+
+        round_dir = rounds_dir / f"round_{round_idx:02d}"
+        round_dir.mkdir(parents=True, exist_ok=True)
+        for idx, b in enumerate(mv_images):
+            (round_dir / f"view_{idx:02d}.png").write_bytes(b)
+
+        generated_target = max(0, min(len(mv_images), total_input_views - 1))
+        selected_generated_indices = list(range(generated_target))
+        selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+
+        if generated_target <= 0:
+            selection = {
+                "mode": "source-only",
+                "selected_indices": [],
+                "selected_count": 0,
+                "desired_count": 0,
+                "source_image_kept": True,
+                "subset_score": 0.0,
+                "scores": [],
+                "semantic_backend": "none",
+            }
+            round_subset_score = 0.0
+        elif selector is not None:
+            try:
+                selection = await selector.select_views(
+                    rgba_bytes,
+                    mv_images,
+                    desired_count=generated_target,
+                )
+                selected_generated_indices = list(selection["selected_indices"])
+                selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+                round_subset_score = float(selection.get("subset_score", -1e12))
+            except Exception as exc:
+                if settings.view_selector_fail_open:
+                    logger.warning(f"Round {round_idx}: view selection failed, fail-open enabled: {exc}")
+                    selected_generated_indices = list(range(generated_target))
+                    selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+                    selection = {
+                        "mode": "fail-open-exception",
+                        "selected_indices": selected_generated_indices,
+                        "selected_count": len(selected_generated_indices),
+                        "desired_count": generated_target,
+                        "source_image_kept": True,
+                        "subset_score": -1e12,
+                        "scores": [],
+                        "semantic_backend": "none",
+                        "error": str(exc),
+                    }
+                    round_subset_score = -1e12
+                else:
+                    raise
+        else:
+            selection = {
+                "mode": "selector-disabled",
+                "selected_indices": selected_generated_indices,
+                "selected_count": len(selected_generated_indices),
+                "desired_count": generated_target,
+                "source_image_kept": True,
+                "subset_score": 0.0,
+                "scores": [],
+                "semantic_backend": "none",
+            }
+            round_subset_score = 0.0
+
+        selection["source_image_kept"] = True
+        selection["input_strategy"] = "source_anchor_plus_generated_selection"
+        selection["selected_generated_indices"] = selected_generated_indices
+        selection["final_input_order"] = ["source"] + [f"generated:{idx}" for idx in selected_generated_indices]
+        selection["round_index"] = round_idx
+        selection["round_seed"] = round_seed
+
+        round_summaries.append(
+            {
+                "round_index": round_idx,
+                "round_seed": round_seed,
+                "subset_score": round_subset_score,
+                "mode": selection.get("mode"),
+                "selected_generated_indices": selected_generated_indices,
+            }
+        )
+
+        if round_subset_score > best_subset_score:
+            best_subset_score = round_subset_score
+            best_round_index = round_idx
+            best_round_seed = round_seed
+            best_mv_images = mv_images
+            best_selected_generated_indices = selected_generated_indices
+            best_selected_images = selected_images
+            best_selection = selection
+
+        if early_stop_subset_score > 0 and round_subset_score >= early_stop_subset_score:
+            logger.info(
+                f"Early-stop multi-round generation at round={round_idx}, "
+                f"subset_score={round_subset_score:.4f}"
+            )
+            break
+
+    if best_round_index < 0 or best_selection is None:
+        raise RuntimeError("Failed to produce any multi-view candidates")
+
+    # Keep backward-compatible debug folder: write chosen round as canonical multiview.
+    for idx, b in enumerate(best_mv_images):
         (mv_dir / f"view_{idx:02d}.png").write_bytes(b)
 
-    # 3) Gaussian generation
+    best_selection["chosen_round_index"] = best_round_index
+    best_selection["chosen_round_seed"] = best_round_seed
+    best_selection["round_count"] = len(round_summaries)
+    best_selection["candidate_rounds"] = round_summaries
+    report_path = output_root / "view_selection_report.json"
+    report_path.write_text(json.dumps(best_selection, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    selected_dir = output_root / "selected_views"
+    selected_dir.mkdir(parents=True, exist_ok=True)
+    (selected_dir / "selected_00_source.png").write_bytes(rgba_bytes)
+    for rank, original_idx in enumerate(best_selected_generated_indices, start=1):
+        (selected_dir / f"selected_{rank:02d}_from_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
+
+    input_views_dir = output_root / "lgm_input_views"
+    input_views_dir.mkdir(parents=True, exist_ok=True)
+    (input_views_dir / "input_00_source.png").write_bytes(rgba_bytes)
+    for rank, original_idx in enumerate(best_selected_generated_indices, start=1):
+        (input_views_dir / f"input_{rank:02d}_generated_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
+
+    logger.info(
+        "Selected LGM input views: source, "
+        + ", ".join(str(idx) for idx in best_selected_generated_indices)
+        + (
+            f" (round={best_round_index}, seed={best_round_seed}, "
+            f"mode={best_selection['mode']}, backend={best_selection.get('semantic_backend', 'none')})"
+        )
+    )
+
+    # 3) Gaussian generation from multi-view images
     gs_service = get_gaussian_service()
-    await gs_service.generate_gaussians(mv_images, output_format="ply", task_id=task_id)
+    await gs_service.generate_gaussians(best_selected_images, output_format="ply", task_id=task_id)
 
     processing_time = int((time.time() - start_time) * 1000)
     

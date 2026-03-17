@@ -75,7 +75,11 @@ fun ARPreviewScreen(
                 Button(
                     onClick = {
                         arLaunched = true
-                        context.startActivity(Intent(context, ARViewActivity::class.java))
+                        val intent = Intent(context, ARViewActivity::class.java).apply {
+                            putExtra(ARViewActivity.EXTRA_TASK_ID, state.reconstructionTaskId)
+                            putExtra(ARViewActivity.EXTRA_MODEL_LOCAL_PATH, state.modelLocalPath)
+                        }
+                        context.startActivity(intent)
                     },
                     modifier = Modifier
                         .fillMaxWidth()

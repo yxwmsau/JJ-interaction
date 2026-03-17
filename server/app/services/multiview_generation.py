@@ -6,6 +6,8 @@ Multi-view Generation Service (Zero123++)
 功能: 单图生成6个正交视角图，补全背面视角
 """
 from typing import Optional, List
+from pathlib import Path
+import json
 from PIL import Image
 import io
 import torch
@@ -34,6 +36,70 @@ class MultiviewGenerationService:
             return
 
         logger.info(f"Loading Zero123++ model: {settings.zero123_model}")
+
+        model_source = str(settings.zero123_model)
+        local_model_dir = Path(model_source)
+
+        def _resolve_zero123_custom_pipeline_source() -> Optional[str]:
+            """Resolve where to load zero123++ custom pipeline code.
+
+            Upstream zero123++ ships custom pipeline code separately via the
+            `sudo-ai/zero123plus-pipeline` repo. Some local weight directories only
+            contain the model weights/configs and therefore need this extra source.
+            """
+
+            if not local_model_dir.exists() or not local_model_dir.is_dir():
+                return None
+
+            local_inference = local_model_dir / "inference.py"
+            if local_inference.exists():
+                return str(local_inference)
+
+            local_pipeline = local_model_dir / "diffusers-support"
+            if local_pipeline.exists() and local_pipeline.is_dir():
+                return str(local_pipeline)
+
+            model_index = local_model_dir / "model_index.json"
+            if model_index.exists():
+                try:
+                    data = json.loads(model_index.read_text(encoding="utf-8"))
+                    repo_id = str(data.get("_name_or_path", "")).strip()
+                except Exception as parse_err:
+                    logger.warning(f"Failed to parse zero123 model_index.json: {parse_err}")
+
+            hf_cache_root = Path.home() / ".cache" / "huggingface" / "hub"
+
+            env_cache_root = None
+            try:
+                import os
+
+                env_cache_root = os.getenv("HUGGINGFACE_HUB_CACHE")
+                if not env_cache_root:
+                    hf_home = os.getenv("HF_HOME")
+                    if hf_home:
+                        env_cache_root = str(Path(hf_home) / "hub")
+            except Exception:
+                env_cache_root = None
+
+            if env_cache_root:
+                hf_cache_root = Path(env_cache_root)
+
+            repo_dir = hf_cache_root / "models--sudo-ai--zero123plus-pipeline"
+            refs_main = repo_dir / "refs" / "main"
+            if refs_main.exists():
+                revision = refs_main.read_text(encoding="utf-8").strip()
+                if revision:
+                    cached_pipeline = repo_dir / "snapshots" / revision
+                    if cached_pipeline.exists():
+                        return str(cached_pipeline)
+
+            snapshots_dir = repo_dir / "snapshots"
+            if snapshots_dir.exists():
+                snapshots = sorted([p for p in snapshots_dir.iterdir() if p.is_dir()])
+                if snapshots:
+                    return str(snapshots[-1])
+
+            return "sudo-ai/zero123plus-pipeline"
 
         def _patch_zero123_encode_prompt_compat(pipeline) -> None:
             """Make older custom pipelines compatible with newer diffusers.
@@ -88,7 +154,7 @@ class MultiviewGenerationService:
             from diffusers import DiffusionPipeline
 
             self.pipeline = DiffusionPipeline.from_pretrained(
-                settings.zero123_model,
+                model_source,
                 torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
                 trust_remote_code=True,
             )
@@ -115,16 +181,18 @@ class MultiviewGenerationService:
             if "Zero123PlusPipeline" in msg:
                 try:
                     from diffusers import DiffusionPipeline
-                    from huggingface_hub import hf_hub_download
 
-                    inference_path = hf_hub_download(settings.zero123_model, "inference.py")
+                    custom_pipeline_source = _resolve_zero123_custom_pipeline_source()
+                    if custom_pipeline_source is None:
+                        raise RuntimeError("Unable to resolve zero123++ custom pipeline source")
+
                     logger.info(
                         "Retrying Zero123++ load via custom_pipeline file: "
-                        f"{inference_path}"
+                        f"{custom_pipeline_source}"
                     )
                     self.pipeline = DiffusionPipeline.from_pretrained(
-                        settings.zero123_model,
-                        custom_pipeline=inference_path,
+                        model_source,
+                        custom_pipeline=custom_pipeline_source,
                         torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
                         trust_remote_code=True,
                     )
@@ -212,6 +280,7 @@ class MultiviewGenerationService:
         guidance_scale: Optional[float] = None,
         num_inference_steps: Optional[int] = None,
         prompt: Optional[str] = None,
+        seed: Optional[int] = None,
     ) -> List[bytes]:
         """
         生成多视角图像
@@ -221,6 +290,7 @@ class MultiviewGenerationService:
             num_views: 生成视角数量 (默认6)
             guidance_scale: 引导强度
             num_inference_steps: 推理步数
+            seed: 随机种子（None 表示随机）
 
         Returns:
             List of PNG image bytes for each view
@@ -250,6 +320,11 @@ class MultiviewGenerationService:
             return views
 
         # Generate views
+        pipeline_call_kwargs = {}
+        if seed is not None:
+            generator_device = "cuda" if self.device == "cuda" else "cpu"
+            pipeline_call_kwargs["generator"] = torch.Generator(device=generator_device).manual_seed(int(seed))
+
         with torch.no_grad():
             try:
                 # Zero123++ custom pipeline commonly returns a single mosaic image that
@@ -270,6 +345,7 @@ class MultiviewGenerationService:
                         guidance_scale=guidance_scale,
                         num_inference_steps=num_inference_steps,
                         num_images_per_prompt=1,
+                        **pipeline_call_kwargs,
                     )
                 else:
                     # Most diffusers pipelines support num_images_per_prompt
@@ -278,13 +354,17 @@ class MultiviewGenerationService:
                         guidance_scale=guidance_scale,
                         num_inference_steps=num_inference_steps,
                         num_images_per_prompt=num_views,
+                        **pipeline_call_kwargs,
                     )
             except TypeError:
                 # Some custom pipelines ignore/omit this arg and return a fixed set
+                retry_kwargs = dict(pipeline_call_kwargs)
+                retry_kwargs.pop("generator", None)
                 result = self.pipeline(
                     image_rgba.resize(target_size, Image.Resampling.LANCZOS),
                     guidance_scale=guidance_scale,
                     num_inference_steps=num_inference_steps,
+                    **retry_kwargs,
                 )
 
         # Process output images

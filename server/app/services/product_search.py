@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -209,7 +211,17 @@ class ProductSearchService:
                     await self._enrich_candidates(candidates[: self.max_detail_requests])
                     return self._dedupe_candidates(candidates)[:limit]
             except Exception as e:
-                logger.warning(f"Rainforest search failed: {e}; falling back to demo results")
+                logger.warning(f"Rainforest search failed: {e}; falling back to cached phase1 artifact")
+
+            cached = self._load_cached_candidates(limit=limit)
+            if cached:
+                return cached
+
+        if self.provider in {"rainforest", "auto"} and not self._has_rainforest():
+            logger.warning("Rainforest API key missing; falling back to cached phase1 artifact")
+            cached = self._load_cached_candidates(limit=limit)
+            if cached:
+                return cached
 
         return self._demo_candidates(query, limit=limit)
 

@@ -6,6 +6,7 @@ Depth Estimation Service (Depth Anything)
 功能: 单目深度估计，用于AR遮挡
 """
 from typing import Optional
+from pathlib import Path
 from PIL import Image
 import io
 import numpy as np
@@ -23,25 +24,58 @@ class DepthEstimationService:
         self.device = settings.device
         self._loaded = False
 
+    @staticmethod
+    def _is_transformers_model_source(model_source: str) -> bool:
+        path = Path(model_source)
+        if path.exists():
+            return (path / "config.json").exists()
+        if path.is_absolute():
+            return False
+        return True
+
     def load_model(self):
         """加载Depth Anything模型"""
         if self._loaded:
             return
 
-        model_path = settings.depth_model
-        logger.info(f"Loading Depth Anything model from: {model_path}")
-
         try:
             from transformers import pipeline
 
-            self.pipe = pipeline(
-                "depth-estimation",
-                model=model_path,
-                device=0 if self.device == "cuda" else -1,
-            )
+            candidates = []
+            primary = str(settings.depth_model)
+            fallback = str(settings.depth_model_v2_small)
+            hf_fallback = str(settings.depth_model_hf)
+            repo_fallback = str(settings.depth_anything_3_model)
 
-            self._loaded = True
-            logger.info("Depth Anything model loaded successfully")
+            for model_source in [primary, hf_fallback, repo_fallback, fallback]:
+                if not model_source or model_source in candidates:
+                    continue
+                if not self._is_transformers_model_source(model_source):
+                    logger.info(f"Skipping non-transformers depth model source: {model_source}")
+                    continue
+                candidates.append(model_source)
+
+            if not candidates:
+                raise RuntimeError("No compatible depth-estimation model source is configured")
+
+            last_error = None
+            for model_path in candidates:
+                logger.info(f"Loading Depth Anything model from: {model_path}")
+                try:
+                    self.pipe = pipeline(
+                        "depth-estimation",
+                        model=model_path,
+                        device=0 if self.device == "cuda" else -1,
+                    )
+                    self._loaded = True
+                    logger.info("Depth Anything model loaded successfully")
+                    return
+                except Exception as inner_error:
+                    last_error = inner_error
+                    logger.warning(f"Depth model load failed for {model_path}: {inner_error}")
+
+            if last_error is not None:
+                raise last_error
 
         except Exception as e:
             logger.error(f"Failed to load Depth Anything model: {e}")

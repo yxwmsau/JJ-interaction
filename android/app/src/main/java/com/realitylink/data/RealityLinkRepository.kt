@@ -22,11 +22,14 @@ interface RealityLinkRepository {
     suspend fun removeBackground(image: MultipartBody.Part): Result<ByteArray>
 
     suspend fun reconstructPipeline(
-        image: MultipartBody.Part,
+        image: MultipartBody.Part? = null,
+        imageUrl: RequestBody? = null,
         width: RequestBody? = null,
         height: RequestBody? = null,
         length: RequestBody? = null
     ): Result<ReconstructionResponse>
+
+    suspend fun transcribeAudio(audioPart: MultipartBody.Part): Result<String>
 }
 
 class RealRealityLinkRepository(
@@ -77,17 +80,28 @@ class RealRealityLinkRepository(
     }
 
     override suspend fun reconstructPipeline(
-        image: MultipartBody.Part,
+        image: MultipartBody.Part?,
+        imageUrl: RequestBody?,
         width: RequestBody?,
         height: RequestBody?,
         length: RequestBody?
     ): Result<ReconstructionResponse> {
         return runCatching {
-            val resp = api.reconstructPipeline(image, width, height, length)
+            val resp = api.reconstructPipeline(image, imageUrl, width, height, length)
             if (!resp.isSuccessful || resp.body() == null) {
                 throw IllegalStateException("HTTP ${resp.code()}")
             }
             resp.body()!!
+        }
+    }
+
+    override suspend fun transcribeAudio(audioPart: MultipartBody.Part): Result<String> {
+        return runCatching {
+            val resp = api.transcribeAudio(audioPart)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!.text
         }
     }
 }
@@ -170,7 +184,8 @@ class FakeRealityLinkRepository : RealityLinkRepository {
     }
 
     override suspend fun reconstructPipeline(
-        image: MultipartBody.Part,
+        image: MultipartBody.Part?,
+        imageUrl: RequestBody?,
         width: RequestBody?,
         height: RequestBody?,
         length: RequestBody?
@@ -184,5 +199,9 @@ class FakeRealityLinkRepository : RealityLinkRepository {
                 processingTimeMs = null,
             ),
         )
+    }
+
+    override suspend fun transcribeAudio(audioPart: MultipartBody.Part): Result<String> {
+        return Result.success("这是模拟的语音转写结果")
     }
 }

@@ -18,7 +18,7 @@ from loguru import logger
 import sys
 
 from app.config import settings
-from app.routers import retrieval, reconstruction, agent, health
+from app.routers import retrieval, reconstruction, agent, health, asr
 
 
 # Configure logging
@@ -63,9 +63,8 @@ app = FastAPI(
 
     ### Phase 2: 瞬时3D重构
     - `/api/v1/reconstruction/remove-background` - 智能去背 (BiRefNet ✅)
-    - `/api/v1/reconstruction/generate-multiview` - 多视角生成 (Zero123++ ⚠️占位)
-    - `/api/v1/reconstruction/generate-3dgs` - 3D高斯生成 (LGM ❌占位)
-    - `/api/v1/reconstruction/pipeline` - 完整3D重构流水线 (❌占位)
+    - `/api/v1/reconstruction/generate-multiview` - 多视角生成 (Zero123++ ✅)
+    - `/api/v1/reconstruction/pipeline` - 完整3D重构流水线 (BiRefNet → Zero123++ → LGM ✅)
 
     ### Phase 4: 代理执行
     - `/api/v1/agent/execute` - 代理执行 (⚠️部分能力为占位)
@@ -95,6 +94,7 @@ app.include_router(health.router, prefix="/api/v1", tags=["Health"])
 app.include_router(retrieval.router, prefix="/api/v1/retrieval", tags=["Phase 1: Retrieval"])
 app.include_router(reconstruction.router, prefix="/api/v1/reconstruction", tags=["Phase 2: 3D Reconstruction"])
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Phase 4: Agent"])
+app.include_router(asr.router, prefix="/api/v1/asr", tags=["ASR: 语音转文字"])
 
 # Mount outputs for static access (e.g. for AR models)
 outputs_dir = Path(settings.model_base_path) / "outputs"

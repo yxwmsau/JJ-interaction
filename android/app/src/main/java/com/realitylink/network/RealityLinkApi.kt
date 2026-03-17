@@ -6,6 +6,11 @@ import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.*
 
+data class AsrResponse(
+    val text: String,
+    val success: Boolean = true,
+)
+
 /**
  * RealityLink API Service
  * 云端服务接口定义
@@ -38,10 +43,24 @@ interface RealityLinkApi {
      * 完整3D重构流水线
      * 去背 -> 多视角生成 -> 3DGS生成
      */
+    // ==================== ASR: 语音转文字 ====================
+
+    /**
+     * 上传音频文件，返回转录文字
+     */
+    @Multipart
+    @POST("api/v1/asr/transcribe")
+    suspend fun transcribeAudio(
+        @Part audio: MultipartBody.Part
+    ): Response<AsrResponse>
+
+    // ==================== Phase 2: 3D Reconstruction ====================
+
     @Multipart
     @POST("api/v1/reconstruction/pipeline")
     suspend fun reconstructPipeline(
-        @Part image: MultipartBody.Part,
+        @Part image: MultipartBody.Part? = null,
+        @Part("image_url") imageUrl: RequestBody? = null,
         @Part("width") width: RequestBody? = null,
         @Part("height") height: RequestBody? = null,
         @Part("length") length: RequestBody? = null

@@ -184,7 +184,7 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
         } else {
             // Fallback to simple renderer for testing
             android.util.Log.i("ARGaussianView", "Native renderer unavailable, using SimplePlyRenderer for test.")
-            renderer.loadSimpleModel("bird_rgba.ply") // Use the asset file name
+            renderer.loadSimpleModel(plyPath)
         }
     }
 
