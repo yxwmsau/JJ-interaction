@@ -97,6 +97,17 @@ class GaussianGenerationService:
             indices_arg,
             "--output_name",
             task_id,
+            "--alpha_crop",
+            "--alpha_crop_padding",
+            "0.12",
+            "--alpha_threshold",
+            "8",
+            "--unsharp_amount",
+            "80",
+            "--unsharp_radius",
+            "1.5",
+            "--unsharp_threshold",
+            "2",
         ]
         if fancy_video:
             cmd.append("--fancy_video")
