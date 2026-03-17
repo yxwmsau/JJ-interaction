@@ -39,6 +39,17 @@ if (-not $env:HUGGINGFACE_HUB_CACHE) {
     }
 }
 
+# Force selector/depth HF models to repo-local copies when present.
+$localSiglip = Join-Path $repoRoot "models\siglip-base-patch16-224"
+if (Test-Path $localSiglip) {
+    $env:VIEW_SELECTOR_SEMANTIC_MODEL = $localSiglip
+}
+
+$localDepthHf = Join-Path $repoRoot "models\depth-anything-v2-small-hf"
+if (Test-Path $localDepthHf) {
+    $env:DEPTH_MODEL_HF = $localDepthHf
+}
+
 Push-Location $serverDir
 try {
     $uvicornArgs = @(

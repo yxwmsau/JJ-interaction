@@ -22,11 +22,15 @@ object ApiClient {
         level = HttpLoggingInterceptor.Level.BODY
     }
 
+    // 建模三步（去底/多视角/3D生成）可能耗时较长，前端等待上限统一放宽到 30 分钟。
+    private const val RECONSTRUCTION_TIMEOUT_MINUTES = 30L
+
     private val okHttpClient = OkHttpClient.Builder()
         .addInterceptor(loggingInterceptor)
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)  // 3D重构可能需要较长时间
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(RECONSTRUCTION_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+        .writeTimeout(RECONSTRUCTION_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+        .callTimeout(RECONSTRUCTION_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
 
     private val gson = GsonBuilder()

@@ -168,6 +168,12 @@ class Settings(BaseSettings):
     rainforest_max_detail_requests: int = Field(
         default_factory=lambda: int(os.getenv("RAINFOREST_MAX_DETAIL_REQUESTS", "8"))
     )
+    rainforest_fallback_artifact_dir: str = Field(
+        default_factory=lambda: os.getenv(
+            "RAINFOREST_FALLBACK_ARTIFACT_DIR",
+            str(_repo_root() / "outputs" / "phase1" / "20260315T063150Z_39ef2f5ed6767cc7"),
+        )
+    )
     product_search_timeout_s: int = Field(default_factory=lambda: int(os.getenv("PRODUCT_SEARCH_TIMEOUT_S", "20")))
 
     # ==================== Artifacts for Downstream Modules ====================
@@ -240,7 +246,10 @@ class Settings(BaseSettings):
     view_selector_fail_open: bool = True
     view_selector_num_output_views: int = 4
     view_selector_semantic_model: str = Field(
-        default_factory=lambda: os.getenv("VIEW_SELECTOR_SEMANTIC_MODEL", "google/siglip-base-patch16-224")
+        default_factory=lambda: os.getenv(
+            "VIEW_SELECTOR_SEMANTIC_MODEL",
+            str(_DEFAULT_MODEL_BASE / "siglip-base-patch16-224"),
+        )
     )
     view_selector_semantic_fallback_model: str = Field(
         default_factory=lambda: os.getenv("VIEW_SELECTOR_SEMANTIC_FALLBACK_MODEL", "openai/clip-vit-base-patch32")
@@ -282,7 +291,10 @@ class Settings(BaseSettings):
 
     # Hugging Face transformers-compatible fallback for the selector depth pass.
     depth_model_hf: str = Field(
-        default_factory=lambda: os.getenv("DEPTH_MODEL_HF", "depth-anything/Depth-Anything-V2-Small-hf")
+        default_factory=lambda: os.getenv(
+            "DEPTH_MODEL_HF",
+            str(_DEFAULT_MODEL_BASE / "depth-anything-v2-small-hf"),
+        )
     )
 
     # Repo id (for reference / download scripts)
@@ -319,6 +331,7 @@ class Settings(BaseSettings):
     # -------------------- Path normalization --------------------
     @field_validator(
         "artifact_base_dir",
+        "rainforest_fallback_artifact_dir",
         "model_base_path",
         "birefnet_model",
         "rmbg_model",

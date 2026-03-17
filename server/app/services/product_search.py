@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -131,6 +133,9 @@ class ProductSearchService:
         self.rainforest_base_url = getattr(settings, "rainforest_base_url", "https://api.rainforestapi.com/request")
         self.amazon_domain = getattr(settings, "rainforest_amazon_domain", "amazon.com")
         self.max_detail_requests = max(1, int(getattr(settings, "rainforest_max_detail_requests", 8)))
+        self.rainforest_fallback_artifact_dir = (
+            getattr(settings, "rainforest_fallback_artifact_dir", "") or ""
+        ).strip()
 
     def _has_rainforest(self) -> bool:
         return bool(self.rainforest_api_key)
@@ -147,9 +152,83 @@ class ProductSearchService:
                     await self._enrich_candidates(candidates[: self.max_detail_requests])
                     return self._dedupe_candidates(candidates)[:limit]
             except Exception as e:
-                logger.warning(f"Rainforest search failed: {e}; falling back to demo results")
+                logger.warning(f"Rainforest search failed: {e}; falling back to cached phase1 artifact")
+
+            cached = self._load_cached_candidates(limit=limit)
+            if cached:
+                return cached
+
+        if self.provider in {"rainforest", "auto"} and not self._has_rainforest():
+            logger.warning("Rainforest API key missing; falling back to cached phase1 artifact")
+            cached = self._load_cached_candidates(limit=limit)
+            if cached:
+                return cached
 
         return self._demo_candidates(query, limit=limit)
+
+    def _fallback_artifact_dir(self) -> Path:
+        if self.rainforest_fallback_artifact_dir:
+            return Path(self.rainforest_fallback_artifact_dir)
+        # server/app/services/product_search.py -> ... -> repo root
+        return Path(__file__).resolve().parents[3] / "outputs" / "phase1" / "20260315T063150Z_39ef2f5ed6767cc7"
+
+    def _load_cached_candidates(self, *, limit: int) -> list[ProductCandidate]:
+        artifact_dir = self._fallback_artifact_dir()
+        rec_path = artifact_dir / "recommendations.json"
+        if not rec_path.exists():
+            logger.warning(f"Cached phase1 artifact missing: {rec_path}")
+            return []
+
+        try:
+            payload = json.loads(rec_path.read_text(encoding="utf-8"))
+        except Exception as e:
+            logger.warning(f"Failed to load cached phase1 artifact {rec_path}: {e}")
+            return []
+
+        items = payload.get("candidates") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            logger.warning(f"Cached phase1 artifact has invalid candidates format: {rec_path}")
+            return []
+
+        candidates: list[ProductCandidate] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+
+            title = str(item.get("title") or "").strip()
+            product_url = str(item.get("product_url") or "").strip()
+            if not title or not product_url:
+                continue
+
+            dims = item.get("dimensions") if isinstance(item.get("dimensions"), dict) else {}
+            price = item.get("price_cny")
+            price_value = float(price) if isinstance(price, (int, float)) else None
+
+            candidates.append(
+                ProductCandidate(
+                    title=title,
+                    platform=str(item.get("platform") or "amazon").strip() or "amazon",
+                    product_url=product_url,
+                    image_url=(str(item.get("image_url") or "").strip() or None),
+                    price_cny=price_value,
+                    raw={
+                        "cached": True,
+                        "cached_artifact": str(rec_path),
+                        "local_image_path": item.get("local_image_path"),
+                    },
+                    width_cm=dims.get("width_cm") if isinstance(dims.get("width_cm"), (int, float)) else None,
+                    height_cm=dims.get("height_cm") if isinstance(dims.get("height_cm"), (int, float)) else None,
+                    depth_cm=dims.get("depth_cm") if isinstance(dims.get("depth_cm"), (int, float)) else None,
+                    dimension_source=(str(dims.get("source") or "").strip() or "cached:phase1"),
+                    dimension_confidence=dims.get("confidence") if isinstance(dims.get("confidence"), (int, float)) else None,
+                )
+            )
+            if len(candidates) >= limit:
+                break
+
+        if candidates:
+            logger.info(f"Loaded {len(candidates)} candidates from cached phase1 artifact: {artifact_dir}")
+        return candidates
 
     def _request_params(self, request_type: str, **extra: Any) -> dict[str, Any]:
         params: dict[str, Any] = {

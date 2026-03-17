@@ -6,9 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.realitylink.data.AppContainer
 import com.realitylink.network.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -117,6 +120,7 @@ data class FlowState(
 class SharedFlowViewModel : ViewModel() {
 
     private val repo = AppContainer.repository
+    private var reconstructionProgressJob: Job? = null
 
     private val _state = MutableStateFlow(FlowState())
     val state: StateFlow<FlowState> = _state.asStateFlow()
@@ -291,6 +295,8 @@ class SharedFlowViewModel : ViewModel() {
             reconstructionError = null,
         )
         viewModelScope.launch {
+            reconstructionProgressJob?.cancel()
+            reconstructionProgressJob = launchReconstructionProgressTicker()
             try {
                 // Pass the image URL to the server; server downloads it directly.
                 // This avoids client-side download failures due to CDN blocks.
@@ -299,12 +305,8 @@ class SharedFlowViewModel : ViewModel() {
                 val hBody = product.heightCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
                 val lBody = product.depthCm?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
 
-                _state.value = _state.value.copy(
-                    reconstructionStage = "removing_bg",
-                    reconstructionProgress = 0.25f,
-                )
-
                 val result = repo.reconstructPipeline(null, imageUrlBody, wBody, hBody, lBody)
+                reconstructionProgressJob?.cancel()
                 result.onSuccess { resp ->
                     _state.value = _state.value.copy(
                         reconstructionStage = "done",
@@ -318,10 +320,41 @@ class SharedFlowViewModel : ViewModel() {
                     )
                 }
             } catch (e: Exception) {
+                reconstructionProgressJob?.cancel()
                 _state.value = _state.value.copy(
                     reconstructionStage = "error",
                     reconstructionError = e.message ?: "重构失败",
                 )
+            }
+        }
+    }
+
+    private fun launchReconstructionProgressTicker(): Job {
+        return viewModelScope.launch {
+            _state.value = _state.value.copy(
+                reconstructionStage = "removing_bg",
+                reconstructionProgress = 0.25f,
+            )
+            delay(3500)
+
+            if (!isActive || _state.value.reconstructionStage !in setOf("removing_bg", "multiview", "generating")) return@launch
+            _state.value = _state.value.copy(
+                reconstructionStage = "multiview",
+                reconstructionProgress = maxOf(_state.value.reconstructionProgress, 0.58f),
+            )
+            delay(5000)
+
+            if (!isActive || _state.value.reconstructionStage !in setOf("removing_bg", "multiview", "generating")) return@launch
+            _state.value = _state.value.copy(
+                reconstructionStage = "generating",
+                reconstructionProgress = maxOf(_state.value.reconstructionProgress, 0.82f),
+            )
+
+            // Keep subtle progress moving while waiting for the pipeline response.
+            while (isActive && _state.value.reconstructionStage == "generating") {
+                delay(1200)
+                val next = (_state.value.reconstructionProgress + 0.02f).coerceAtMost(0.95f)
+                _state.value = _state.value.copy(reconstructionProgress = next)
             }
         }
     }

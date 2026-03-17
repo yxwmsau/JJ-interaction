@@ -95,7 +95,13 @@ class SimplePlyRenderer {
     private fun loadPly(context: Context, filename: String): FloatBuffer? {
         try {
             // Need a stream we can read lines from AND read bytes from reliably.
-            val stream = java.io.BufferedInputStream(context.assets.open(filename))
+            val stream = java.io.BufferedInputStream(
+                if (java.io.File(filename).exists()) {
+                    java.io.FileInputStream(filename)
+                } else {
+                    context.assets.open(filename)
+                },
+            )
             
             // Read Header completely
             var isBinary = false

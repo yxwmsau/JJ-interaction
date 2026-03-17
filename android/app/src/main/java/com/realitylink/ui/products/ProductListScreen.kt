@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -28,6 +30,7 @@ fun ProductListScreen(
 ) {
     var showSearch by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf(state.searchQuery) }
+    var showAnalysisDetails by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -123,40 +126,61 @@ fun ProductListScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        if (state.sceneSummary.isNotBlank()) {
-                            Text(
-                                text = "场景理解：${state.sceneSummary}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = if (showAnalysisDetails) 260.dp else 110.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (state.sceneSummary.isNotBlank()) {
+                                Text(
+                                    text = "场景理解：${state.sceneSummary}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.targetZone.isNotBlank()) {
+                                Text(
+                                    text = "目标区域：${state.targetZone}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.lightingSummary.isNotBlank()) {
+                                Text(
+                                    text = "光照判断：${state.lightingSummary}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.reasoningBrief.isNotBlank()) {
+                                Text(
+                                    text = "推荐理由：${state.reasoningBrief}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.followUpQuestions.isNotEmpty()) {
+                                Text(
+                                    text = "建议补充：${state.followUpQuestions.joinToString("；")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                        if (state.targetZone.isNotBlank()) {
-                            Text(
-                                text = "目标区域：${state.targetZone}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (state.lightingSummary.isNotBlank()) {
-                            Text(
-                                text = "光照判断：${state.lightingSummary}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (state.reasoningBrief.isNotBlank()) {
-                            Text(
-                                text = "推荐理由：${state.reasoningBrief}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (state.followUpQuestions.isNotEmpty()) {
-                            Text(
-                                text = "建议补充：${state.followUpQuestions.joinToString("；")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+
+                        if (
+                            state.sceneSummary.length > 80 ||
+                            state.reasoningBrief.length > 120 ||
+                            state.followUpQuestions.isNotEmpty()
+                        ) {
+                            TextButton(
+                                onClick = { showAnalysisDetails = !showAnalysisDetails },
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text(if (showAnalysisDetails) "收起详情" else "展开详情")
+                            }
                         }
                     }
                 }
@@ -214,7 +238,9 @@ fun ProductListScreen(
             // Product list
             if (state.candidates.isEmpty() && !state.searchLoading && !state.analyzeLoading) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -245,7 +271,9 @@ fun ProductListScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

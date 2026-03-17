@@ -36,6 +36,80 @@ RealityLink 是一个融合多模态意图检索、瞬时3D重构与自主GUI智
 │   └─────────┘ └─────────┘   └─────────────────────┘             │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## 控制层模型下载与缓存配置（SigLIP + Depth-Anything-V2-Small-hf）
+
+本项目当前控制层（视角仲裁）用到两个模型：
+
+1. SigLIP: google/siglip-base-patch16-224
+2. Depth: depth-anything/Depth-Anything-V2-Small-hf
+
+### 1) 统一本地缓存根（放在 models 下）
+
+建议在项目根目录下使用：
+
+- HF_HOME = .\\models\\hf_cache
+- HUGGINGFACE_HUB_CACHE = .\\models\\hf_cache\\transformers
+- TRANSFORMERS_CACHE = .\\models\\hf_cache\\transformers
+
+### 2) 模型下载命令（PowerShell）
+
+在项目根目录执行：
+
+```powershell
+$env:HF_HOME = ".\\models\\hf_cache"
+$env:HUGGINGFACE_HUB_CACHE = ".\\models\\hf_cache\\transformers"
+$env:TRANSFORMERS_CACHE = ".\\models\\hf_cache\\transformers"
+
+New-Item -ItemType Directory -Force -Path ".\\models" | Out-Null
+
+$py = "python"
+& $py -m pip install -U huggingface_hub
+
+& $py -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='google/siglip-base-patch16-224', local_dir='./models/siglip-base-patch16-224')"
+
+& $py -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='depth-anything/Depth-Anything-V2-Small-hf', local_dir='./models/depth-anything-v2-small-hf')"
+
+# 在当前终端中改为本地目录调用（与其它 models/* 一致）
+$env:VIEW_SELECTOR_SEMANTIC_MODEL = ".\\models\\siglip-base-patch16-224"
+$env:DEPTH_MODEL_HF = ".\\models\\depth-anything-v2-small-hf"
+```
+
+### 3) 队友如何改成自己的缓存路径
+
+如果队友目录结构不同，改这三处即可：
+
+1. 启动环境变量
+   - HF_HOME
+   - HUGGINGFACE_HUB_CACHE
+   - TRANSFORMERS_CACHE
+
+2. 启动脚本
+   - scripts/run_server.ps1
+   - 把 .\\models\\hf_cache 改成自己的相对路径，或改成自己的绝对路径
+
+3. 自定义环境变量（可选）
+   - VIEW_SELECTOR_SEMANTIC_MODEL
+   - DEPTH_MODEL_HF
+
+### 4) 验证是否命中本地快照
+
+```powershell
+Push-Location .\server
+try {
+   $env:HF_HOME = "..\\models\\hf_cache"
+   $env:VIEW_SELECTOR_SEMANTIC_MODEL = "..\\models\\siglip-base-patch16-224"
+   $env:DEPTH_MODEL_HF = "..\\models\\depth-anything-v2-small-hf"
+  Remove-Item Env:HUGGINGFACE_HUB_CACHE -ErrorAction SilentlyContinue
+  ..\realitylink\python.exe -c "from app.config import settings; print('semantic=', settings.view_selector_semantic_model); print('depth_hf=', settings.depth_model_hf)"
+} finally {
+  Pop-Location
+}
+```
+
+输出为本地 snapshots 绝对路径即表示配置生效。
 <img width="661" height="521" alt="流程 drawio" src="https://github.com/user-attachments/assets/bfd3a834-5c83-49ba-b7c0-09190721793f" />
 
 

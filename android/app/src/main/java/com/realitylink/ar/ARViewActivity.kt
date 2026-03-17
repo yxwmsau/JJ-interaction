@@ -8,10 +8,15 @@ import android.view.View
 import android.widget.TextView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.exceptions.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * AR entry activity.
@@ -47,8 +52,17 @@ class ARViewActivity : ComponentActivity() {
                     }
                 }
             }
-            // 自动加载测试模型
-            loadGaussianModel("bird_rgba.ply")
+            val localModelPath = intent.getStringExtra(EXTRA_MODEL_LOCAL_PATH)
+            val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+
+            if (!localModelPath.isNullOrBlank() && File(localModelPath).exists()) {
+                loadGaussianModel(localModelPath)
+            } else if (!taskId.isNullOrBlank()) {
+                downloadAndLoadLatestModel(taskId)
+            } else {
+                // Fallback only when no reconstruction result is provided.
+                loadGaussianModel("bird_rgba.ply")
+            }
         }
         root.addView(
             arView,
@@ -210,7 +224,42 @@ class ARViewActivity : ComponentActivity() {
         )
     }
 
-    private companion object {
+    private fun downloadAndLoadLatestModel(taskId: String) {
+        lifecycleScope.launch {
+            try {
+                showOverlay("正在加载最新模型...\n任务ID: $taskId")
+
+                val outputFile = withContext(Dispatchers.IO) {
+                    val response = com.realitylink.network.ApiClient.api.downloadModel(taskId = taskId, format = "ply")
+                    if (!response.isSuccessful || response.body() == null) {
+                        throw IllegalStateException("下载模型失败: HTTP ${response.code()}")
+                    }
+
+                    val dir = File(cacheDir, "reconstruction_models")
+                    dir.mkdirs()
+
+                    val file = File(dir, "model_${taskId}_${System.currentTimeMillis()}.ply")
+                    response.body()!!.byteStream().use { input ->
+                        file.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    file
+                }
+
+                arView?.loadGaussianModel(outputFile.absolutePath)
+                hideOverlay()
+            } catch (e: Exception) {
+                android.util.Log.e("ARViewActivity", "Failed to download latest model for AR", e)
+                showOverlay("加载最新模型失败，已使用默认模型。\n${e.message}")
+                arView?.loadGaussianModel("bird_rgba.ply")
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_TASK_ID = "extra_task_id"
+        const val EXTRA_MODEL_LOCAL_PATH = "extra_model_local_path"
         const val REQUEST_CAMERA_PERMISSION = 1001
     }
 }
