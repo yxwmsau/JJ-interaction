@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F
 import torchvision.transforms.functional as TF
 from PIL import Image
+from PIL import ImageFilter
 from safetensors.torch import load_file
 
 from core.options import config_defaults, Options
@@ -50,6 +51,58 @@ def _rgba_to_rgb_white(img: Image.Image) -> Image.Image:
     return img.convert("RGB")
 
 
+def _alpha_bbox(img: Image.Image, threshold: int = 8) -> tuple[int, int, int, int] | None:
+    if img.mode not in ("RGBA", "LA"):
+        return None
+    alpha = np.asarray(img.getchannel("A"), dtype=np.uint8)
+    ys, xs = np.where(alpha > threshold)
+    if len(xs) == 0 or len(ys) == 0:
+        return None
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def _crop_rgba_foreground_square(
+    img: Image.Image,
+    threshold: int = 8,
+    padding_ratio: float = 0.10,
+) -> Image.Image:
+    rgba = img.convert("RGBA")
+    bbox = _alpha_bbox(rgba, threshold=threshold)
+    if bbox is None:
+        return rgba
+
+    w, h = rgba.size
+    x0, y0, x1, y1 = bbox
+    bw = max(1, x1 - x0)
+    bh = max(1, y1 - y0)
+
+    side = int(max(bw, bh) * (1.0 + max(0.0, padding_ratio) * 2.0))
+    side = max(side, 8)
+
+    cx = (x0 + x1) // 2
+    cy = (y0 + y1) // 2
+    half = side // 2
+
+    nx0 = max(0, cx - half)
+    ny0 = max(0, cy - half)
+    nx1 = min(w, nx0 + side)
+    ny1 = min(h, ny0 + side)
+    nx0 = max(0, nx1 - side)
+    ny0 = max(0, ny1 - side)
+
+    crop = rgba.crop((nx0, ny0, nx1, ny1))
+    if crop.size[0] == crop.size[1]:
+        return crop
+
+    # Pad to exact square when clipping near image boundary.
+    side = max(crop.size)
+    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    ox = (side - crop.size[0]) // 2
+    oy = (side - crop.size[1]) // 2
+    canvas.paste(crop, (ox, oy))
+    return canvas
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="LGM inference from externally provided multi-view images (Zero123++ outputs)."
@@ -69,6 +122,41 @@ def main() -> None:
         help="output basename (without extension) for .ply/.mp4",
     )
     parser.add_argument("--fancy_video", action="store_true", help="render fancy 360 video")
+    parser.add_argument(
+        "--alpha_crop",
+        action="store_true",
+        help="crop each RGBA view to alpha bbox before resize (improves effective object resolution)",
+    )
+    parser.add_argument(
+        "--alpha_crop_padding",
+        type=float,
+        default=0.10,
+        help="padding ratio for alpha bbox crop",
+    )
+    parser.add_argument(
+        "--alpha_threshold",
+        type=int,
+        default=8,
+        help="alpha threshold used to compute foreground bbox",
+    )
+    parser.add_argument(
+        "--unsharp_amount",
+        type=float,
+        default=0.0,
+        help="optional unsharp percent (0 disables), e.g. 80",
+    )
+    parser.add_argument(
+        "--unsharp_radius",
+        type=float,
+        default=1.5,
+        help="unsharp radius in pixels",
+    )
+    parser.add_argument(
+        "--unsharp_threshold",
+        type=int,
+        default=2,
+        help="unsharp threshold",
+    )
     args = parser.parse_args()
 
     opt: Options = config_defaults[args.config]
@@ -122,7 +210,21 @@ def main() -> None:
     imgs: list[np.ndarray] = []
     for p in selected:
         img = Image.open(p)
+        if args.alpha_crop:
+            img = _crop_rgba_foreground_square(
+                img,
+                threshold=args.alpha_threshold,
+                padding_ratio=args.alpha_crop_padding,
+            )
         img = _rgba_to_rgb_white(img)
+        if args.unsharp_amount and args.unsharp_amount > 0:
+            img = img.filter(
+                ImageFilter.UnsharpMask(
+                    radius=float(args.unsharp_radius),
+                    percent=int(args.unsharp_amount),
+                    threshold=int(args.unsharp_threshold),
+                )
+            )
         img = img.resize((256, 256), Image.Resampling.LANCZOS)
         imgs.append(np.asarray(img, dtype=np.float32) / 255.0)
 
