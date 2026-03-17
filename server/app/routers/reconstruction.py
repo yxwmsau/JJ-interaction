@@ -10,7 +10,7 @@ Phase 2: Instant 3D Reconstruction Router
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 from loguru import logger
 import io
 import httpx
@@ -22,6 +22,20 @@ from uuid import uuid4
 from app.config import settings
 
 router = APIRouter()
+
+
+async def _remove_background_for_views(bg_service, views: List[bytes]) -> tuple[List[bytes], int]:
+    """Best-effort background removal for generated view images."""
+    cleaned: List[bytes] = []
+    ok = 0
+    for idx, view_bytes in enumerate(views):
+        try:
+            cleaned.append(await bg_service.remove_background(view_bytes))
+            ok += 1
+        except Exception as exc:
+            logger.warning(f"View background removal failed at idx={idx}, keep raw view: {exc}")
+            cleaned.append(view_bytes)
+    return cleaned, ok
 
 
 class ReconstructionConfig(BaseModel):
@@ -124,6 +138,12 @@ async def generate_multiview(
         seed=seed,
     )
 
+    cleaned_views = 0
+    if bool(getattr(settings, "zero123_remove_background_for_views", True)) and len(views) > 0:
+        bg_service = get_background_removal_service()
+        views, cleaned_views = await _remove_background_for_views(bg_service, views)
+        logger.info(f"Post-processed generated views background removal: {cleaned_views}/{len(views)}")
+
     view_entries = []
     for idx, view_bytes in enumerate(views):
         view_path = output_root / f"view_{idx:02d}.png"
@@ -140,6 +160,7 @@ async def generate_multiview(
         "task_id": task_id,
         "status": "success",
         "num_views": len(views),
+        "background_removed_views": cleaned_views,
         "processing_time_ms": processing_time,
         "views": view_entries,
     }
@@ -250,6 +271,13 @@ async def full_pipeline(
             seed=round_seed,
         )
 
+        if bool(getattr(settings, "zero123_remove_background_for_views", True)) and len(mv_images) > 0:
+            mv_images, cleaned_count = await _remove_background_for_views(bg_service, mv_images)
+            logger.info(
+                f"Round {round_idx}: post-processed generated views background removal "
+                f"{cleaned_count}/{len(mv_images)}"
+            )
+
         round_dir = rounds_dir / f"round_{round_idx:02d}"
         round_dir.mkdir(parents=True, exist_ok=True)
         for idx, b in enumerate(mv_images):
@@ -327,6 +355,9 @@ async def full_pipeline(
                 "subset_score": round_subset_score,
                 "mode": selection.get("mode"),
                 "selected_generated_indices": selected_generated_indices,
+                "generated_views_background_removed": bool(
+                    getattr(settings, "zero123_remove_background_for_views", True)
+                ),
             }
         )
 

@@ -225,6 +225,9 @@ class Settings(BaseSettings):
     zero123_crop_padding_ratio: float = 0.15
     # Final per-view size saved to disk / fed to LGM
     zero123_view_size: int = 256
+    # Remove background again on generated multi-views before selector/LGM.
+    # This helps suppress synthetic backgrounds from Zero123++ outputs.
+    zero123_remove_background_for_views: bool = True
 
     lgm_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "lgm"))
 
