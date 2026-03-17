@@ -13,11 +13,12 @@ interface RealityLinkRepository {
     suspend fun health(): Result<HealthResponse>
 
     suspend fun analyzeEnvironment(
+        token: String?,
         image: MultipartBody.Part?,
         voiceCommand: RequestBody,
     ): Result<EnvironmentAnalysisResponse>
 
-    suspend fun searchProducts(request: ProductSearchRequest): Result<ProductSearchResponse>
+    suspend fun searchProducts(token: String?, request: ProductSearchRequest): Result<ProductSearchResponse>
 
     suspend fun removeBackground(image: MultipartBody.Part): Result<ByteArray>
 
@@ -30,6 +31,20 @@ interface RealityLinkRepository {
     ): Result<ReconstructionResponse>
 
     suspend fun transcribeAudio(audioPart: MultipartBody.Part): Result<String>
+
+    suspend fun register(request: RegisterRequest): Result<AuthResponse>
+
+    suspend fun login(request: LoginRequest): Result<AuthResponse>
+
+    suspend fun logout(token: String): Result<Boolean>
+
+    suspend fun getProfile(token: String): Result<UserProfile>
+
+    suspend fun updateProfile(token: String, request: ProfileUpdateRequest): Result<UserProfile>
+
+    suspend fun getHistory(token: String, limit: Int = 50): Result<List<HistoryItem>>
+
+    suspend fun createHistory(token: String, request: HistoryCreateRequest): Result<HistoryItem>
 }
 
 class RealRealityLinkRepository(
@@ -47,11 +62,13 @@ class RealRealityLinkRepository(
     }
 
     override suspend fun analyzeEnvironment(
+        token: String?,
         image: MultipartBody.Part?,
         voiceCommand: RequestBody,
     ): Result<EnvironmentAnalysisResponse> {
         return runCatching {
-            val resp = api.analyzeEnvironment(image, voiceCommand)
+            val auth = token?.let { "Bearer $it" }
+            val resp = api.analyzeEnvironment(auth, image, voiceCommand)
             if (!resp.isSuccessful || resp.body() == null) {
                 throw IllegalStateException("HTTP ${resp.code()}")
             }
@@ -59,9 +76,10 @@ class RealRealityLinkRepository(
         }
     }
 
-    override suspend fun searchProducts(request: ProductSearchRequest): Result<ProductSearchResponse> {
+    override suspend fun searchProducts(token: String?, request: ProductSearchRequest): Result<ProductSearchResponse> {
         return runCatching {
-            val resp = api.searchProducts(request)
+            val auth = token?.let { "Bearer $it" }
+            val resp = api.searchProducts(auth, request)
             if (!resp.isSuccessful || resp.body() == null) {
                 throw IllegalStateException("HTTP ${resp.code()}")
             }
@@ -104,6 +122,76 @@ class RealRealityLinkRepository(
             resp.body()!!.text
         }
     }
+
+    override suspend fun register(request: RegisterRequest): Result<AuthResponse> {
+        return runCatching {
+            val resp = api.register(request)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!
+        }
+    }
+
+    override suspend fun login(request: LoginRequest): Result<AuthResponse> {
+        return runCatching {
+            val resp = api.login(request)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!
+        }
+    }
+
+    override suspend fun logout(token: String): Result<Boolean> {
+        return runCatching {
+            val resp = api.logout("Bearer $token")
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!.success
+        }
+    }
+
+    override suspend fun getProfile(token: String): Result<UserProfile> {
+        return runCatching {
+            val resp = api.getProfile("Bearer $token")
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!
+        }
+    }
+
+    override suspend fun updateProfile(token: String, request: ProfileUpdateRequest): Result<UserProfile> {
+        return runCatching {
+            val resp = api.updateProfile("Bearer $token", request)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!
+        }
+    }
+
+    override suspend fun getHistory(token: String, limit: Int): Result<List<HistoryItem>> {
+        return runCatching {
+            val resp = api.getHistory("Bearer $token", limit)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!.items
+        }
+    }
+
+    override suspend fun createHistory(token: String, request: HistoryCreateRequest): Result<HistoryItem> {
+        return runCatching {
+            val resp = api.createHistory("Bearer $token", request)
+            if (!resp.isSuccessful || resp.body() == null) {
+                throw IllegalStateException("HTTP ${resp.code()}")
+            }
+            resp.body()!!
+        }
+    }
 }
 
 /**
@@ -115,6 +203,7 @@ class FakeRealityLinkRepository : RealityLinkRepository {
     }
 
     override suspend fun analyzeEnvironment(
+        token: String?,
         image: MultipartBody.Part?,
         voiceCommand: RequestBody,
     ): Result<EnvironmentAnalysisResponse> {
@@ -169,7 +258,7 @@ class FakeRealityLinkRepository : RealityLinkRepository {
         )
     }
 
-    override suspend fun searchProducts(request: ProductSearchRequest): Result<ProductSearchResponse> {
+    override suspend fun searchProducts(token: String?, request: ProductSearchRequest): Result<ProductSearchResponse> {
         return Result.success(
             ProductSearchResponse(
                 products = emptyList(),
@@ -203,5 +292,85 @@ class FakeRealityLinkRepository : RealityLinkRepository {
 
     override suspend fun transcribeAudio(audioPart: MultipartBody.Part): Result<String> {
         return Result.success("这是模拟的语音转写结果")
+    }
+
+    override suspend fun register(request: RegisterRequest): Result<AuthResponse> {
+        return Result.success(
+            AuthResponse(
+                token = "fake_token",
+                expiresAt = "2099-01-01T00:00:00+00:00",
+                profile = UserProfile(
+                    userId = 1,
+                    username = request.username,
+                    nickname = request.nickname,
+                    preferredStyle = request.preferredStyle,
+                    preferredCategory = request.preferredCategory,
+                    budgetMin = request.budgetMin,
+                    budgetMax = request.budgetMax,
+                ),
+            ),
+        )
+    }
+
+    override suspend fun login(request: LoginRequest): Result<AuthResponse> {
+        return register(RegisterRequest(request.username, request.password, "体验用户"))
+    }
+
+    override suspend fun logout(token: String): Result<Boolean> {
+        return Result.success(true)
+    }
+
+    override suspend fun getProfile(token: String): Result<UserProfile> {
+        return Result.success(
+            UserProfile(
+                userId = 1,
+                username = "demo",
+                nickname = "体验用户",
+                preferredStyle = "现代简约",
+                preferredCategory = "沙发",
+                budgetMin = 1500.0,
+                budgetMax = 4500.0,
+            ),
+        )
+    }
+
+    override suspend fun updateProfile(token: String, request: ProfileUpdateRequest): Result<UserProfile> {
+        return Result.success(
+            UserProfile(
+                userId = 1,
+                username = "demo",
+                nickname = request.nickname,
+                preferredStyle = request.preferredStyle,
+                preferredCategory = request.preferredCategory,
+                budgetMin = request.budgetMin,
+                budgetMax = request.budgetMax,
+            ),
+        )
+    }
+
+    override suspend fun getHistory(token: String, limit: Int): Result<List<HistoryItem>> {
+        return Result.success(
+            listOf(
+                HistoryItem(
+                    id = 1,
+                    actionType = "analyze",
+                    queryText = "我想要一款适合小客厅的沙发",
+                    result = mapOf("search_query" to "小户型 现代 沙发"),
+                    createdAt = "2026-03-17T10:00:00+00:00",
+                )
+            )
+        )
+    }
+
+    override suspend fun createHistory(token: String, request: HistoryCreateRequest): Result<HistoryItem> {
+        return Result.success(
+            HistoryItem(
+                id = 2,
+                actionType = request.actionType,
+                queryText = request.queryText,
+                result = request.result,
+                createdAt = "2026-03-17T10:01:00+00:00",
+            )
+        )
     }
 }

@@ -37,10 +37,10 @@ class IntentPerceptionViewModel : ViewModel() {
     private val _searchState = MutableStateFlow<ProductSearchUiState>(ProductSearchUiState.Idle)
     val searchState: StateFlow<ProductSearchUiState> = _searchState.asStateFlow()
 
-    fun analyze(image: MultipartBody.Part?, voiceCommand: RequestBody) {
+    fun analyze(token: String?, image: MultipartBody.Part?, voiceCommand: RequestBody) {
         viewModelScope.launch {
             _state.value = IntentUiState.Loading
-            val result = repo.analyzeEnvironment(image, voiceCommand)
+            val result = repo.analyzeEnvironment(token, image, voiceCommand)
             _state.value = result.fold(
                 onSuccess = { IntentUiState.Success(it) },
                 onFailure = { IntentUiState.Error(it.message ?: "unknown error") },
@@ -48,7 +48,7 @@ class IntentPerceptionViewModel : ViewModel() {
         }
     }
 
-    fun searchProductsByText(text: String) {
+    fun searchProductsByText(token: String?, text: String) {
         val query = text.trim()
         if (query.isBlank()) {
             _searchState.value = ProductSearchUiState.Error("请输入检索关键词")
@@ -60,7 +60,7 @@ class IntentPerceptionViewModel : ViewModel() {
                 category = query,
                 maxResults = 5,
             )
-            val result = repo.searchProducts(request)
+            val result = repo.searchProducts(token, request)
             _searchState.value = result.fold(
                 onSuccess = { ProductSearchUiState.Success(it.products) },
                 onFailure = { ProductSearchUiState.Error(it.message ?: "unknown error") },

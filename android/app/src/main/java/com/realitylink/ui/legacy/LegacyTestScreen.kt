@@ -68,6 +68,7 @@ import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import com.realitylink.ar.ARViewActivity
+import com.realitylink.data.UserSessionStore
 import com.realitylink.ui.IntentPerceptionViewModel
 import com.realitylink.ui.IntentUiState
 import com.realitylink.ui.ReconstructionStepId
@@ -255,6 +256,7 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
     val state by vm.state.collectAsState()
     val searchState by vm.searchState.collectAsState()
     val context = LocalContext.current
+    val authToken = remember { UserSessionStore.loadToken(context) }
     var voiceText by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var manualSearchQuery by remember { mutableStateOf("") }
@@ -305,12 +307,12 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                 MultipartBody.Part.createFormData("image", "scene.jpg", reqBody)
             }
 
-        vm.analyze(imagePart, voiceBody)
+        vm.analyze(authToken, imagePart, voiceBody)
     }
 
     fun runManualSearch() {
         showManualSearchResult = true
-        vm.searchProductsByText(manualSearchQuery)
+        vm.searchProductsByText(authToken, manualSearchQuery)
     }
 
     Scaffold(

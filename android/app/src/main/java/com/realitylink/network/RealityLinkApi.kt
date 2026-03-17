@@ -17,6 +17,46 @@ data class AsrResponse(
  */
 interface RealityLinkApi {
 
+    // ==================== User Auth/Profile/History ====================
+
+    @POST("api/v1/auth/register")
+    suspend fun register(
+        @Body request: RegisterRequest
+    ): Response<AuthResponse>
+
+    @POST("api/v1/auth/login")
+    suspend fun login(
+        @Body request: LoginRequest
+    ): Response<AuthResponse>
+
+    @POST("api/v1/auth/logout")
+    suspend fun logout(
+        @Header("Authorization") authorization: String
+    ): Response<LogoutResponse>
+
+    @GET("api/v1/auth/me")
+    suspend fun getProfile(
+        @Header("Authorization") authorization: String
+    ): Response<UserProfile>
+
+    @PUT("api/v1/auth/profile")
+    suspend fun updateProfile(
+        @Header("Authorization") authorization: String,
+        @Body request: ProfileUpdateRequest
+    ): Response<UserProfile>
+
+    @GET("api/v1/history")
+    suspend fun getHistory(
+        @Header("Authorization") authorization: String,
+        @Query("limit") limit: Int = 50,
+    ): Response<HistoryListResponse>
+
+    @POST("api/v1/history")
+    suspend fun createHistory(
+        @Header("Authorization") authorization: String,
+        @Body request: HistoryCreateRequest,
+    ): Response<HistoryItem>
+
     // ==================== Phase 1: Retrieval ====================
 
     /**
@@ -25,6 +65,7 @@ interface RealityLinkApi {
     @Multipart
     @POST("api/v1/retrieval/analyze")
     suspend fun analyzeEnvironment(
+        @Header("Authorization") authorization: String? = null,
         @Part image: MultipartBody.Part?,
         @Part("voice_command") voiceCommand: RequestBody
     ): Response<EnvironmentAnalysisResponse>
@@ -34,6 +75,7 @@ interface RealityLinkApi {
      */
     @POST("api/v1/retrieval/search")
     suspend fun searchProducts(
+        @Header("Authorization") authorization: String? = null,
         @Body request: ProductSearchRequest
     ): Response<ProductSearchResponse>
 
@@ -232,4 +274,84 @@ data class HealthResponse(
     val status: String,
     val service: String,
     val device: String
+)
+
+data class RegisterRequest(
+    val username: String,
+    val password: String,
+    val nickname: String,
+    @SerializedName("preferred_style")
+    val preferredStyle: String = "",
+    @SerializedName("preferred_category")
+    val preferredCategory: String = "",
+    @SerializedName("budget_min")
+    val budgetMin: Double? = null,
+    @SerializedName("budget_max")
+    val budgetMax: Double? = null,
+)
+
+data class LoginRequest(
+    val username: String,
+    val password: String,
+)
+
+data class ProfileUpdateRequest(
+    val nickname: String,
+    @SerializedName("preferred_style")
+    val preferredStyle: String = "",
+    @SerializedName("preferred_category")
+    val preferredCategory: String = "",
+    @SerializedName("budget_min")
+    val budgetMin: Double? = null,
+    @SerializedName("budget_max")
+    val budgetMax: Double? = null,
+)
+
+data class UserProfile(
+    @SerializedName("user_id")
+    val userId: Int,
+    val username: String,
+    val nickname: String,
+    @SerializedName("preferred_style")
+    val preferredStyle: String,
+    @SerializedName("preferred_category")
+    val preferredCategory: String,
+    @SerializedName("budget_min")
+    val budgetMin: Double?,
+    @SerializedName("budget_max")
+    val budgetMax: Double?,
+)
+
+data class AuthResponse(
+    val token: String,
+    @SerializedName("expires_at")
+    val expiresAt: String,
+    val profile: UserProfile,
+)
+
+data class LogoutResponse(
+    val success: Boolean,
+)
+
+data class HistoryCreateRequest(
+    @SerializedName("action_type")
+    val actionType: String,
+    @SerializedName("query_text")
+    val queryText: String,
+    val result: Map<String, Any> = emptyMap(),
+)
+
+data class HistoryItem(
+    val id: Int,
+    @SerializedName("action_type")
+    val actionType: String,
+    @SerializedName("query_text")
+    val queryText: String,
+    val result: Map<String, Any>,
+    @SerializedName("created_at")
+    val createdAt: String,
+)
+
+data class HistoryListResponse(
+    val items: List<HistoryItem>,
 )

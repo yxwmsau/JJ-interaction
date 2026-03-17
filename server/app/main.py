@@ -18,7 +18,8 @@ from loguru import logger
 import sys
 
 from app.config import settings
-from app.routers import retrieval, reconstruction, agent, health, asr
+from app.routers import retrieval, reconstruction, agent, health, asr, auth, history
+from app.services.user_store import get_user_store
 
 
 # Configure logging
@@ -41,6 +42,8 @@ async def lifespan(app: FastAPI):
 
     # Initialize model services (lazy loading)
     logger.info("Initializing services...")
+    get_user_store().init_db()
+    logger.info("User database initialized")
 
     yield
 
@@ -95,6 +98,8 @@ app.include_router(retrieval.router, prefix="/api/v1/retrieval", tags=["Phase 1:
 app.include_router(reconstruction.router, prefix="/api/v1/reconstruction", tags=["Phase 2: 3D Reconstruction"])
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Phase 4: Agent"])
 app.include_router(asr.router, prefix="/api/v1/asr", tags=["ASR: 语音转文字"])
+app.include_router(auth.router, prefix="/api/v1/auth", tags=["Auth: 用户认证"])
+app.include_router(history.router, prefix="/api/v1/history", tags=["History: 历史记录"])
 
 # Mount outputs for static access (e.g. for AR models)
 outputs_dir = Path(settings.model_base_path) / "outputs"

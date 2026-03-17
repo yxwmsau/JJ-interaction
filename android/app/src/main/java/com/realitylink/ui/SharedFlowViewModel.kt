@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.realitylink.data.AppContainer
+import com.realitylink.data.UserSessionStore
 import com.realitylink.network.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,11 +21,15 @@ import java.io.File
 
 /** Screens in the main user flow. */
 enum class FlowScreen {
+    Login,
     Home,
     Products,
     Reconstruction,
     ARPreview,
     Checkout,
+    Profile,
+    History,
+    HistoryDetail,
     Legacy,
 }
 
@@ -41,8 +46,36 @@ data class CandidateProduct(
     val skuId: String? = null,
 )
 
+data class UserHistoryRecord(
+    val id: Int,
+    val actionType: String,
+    val queryText: String,
+    val createdAt: String,
+    val summary: String,
+    val rawResult: Map<String, Any> = emptyMap(),
+)
+
 data class FlowState(
-    val currentScreen: FlowScreen = FlowScreen.Home,
+    val currentScreen: FlowScreen = FlowScreen.Login,
+
+    // User auth
+    val isLoggedIn: Boolean = false,
+    val authToken: String? = null,
+    val userId: Int? = null,
+    val username: String = "",
+    val nickname: String = "",
+    val preferredStyle: String = "",
+    val preferredCategory: String = "",
+    val budgetMin: Double? = null,
+    val budgetMax: Double? = null,
+    val authLoading: Boolean = false,
+    val authError: String? = null,
+
+    // User history
+    val historyRecords: List<UserHistoryRecord> = emptyList(),
+    val selectedHistoryRecord: UserHistoryRecord? = null,
+    val historyLoading: Boolean = false,
+    val historyError: String? = null,
 
     // Step 1
     val sceneImageBytes: ByteArray? = null,
@@ -84,6 +117,21 @@ data class FlowState(
         if (this === other) return true
         if (other !is FlowState) return false
         return currentScreen == other.currentScreen &&
+            isLoggedIn == other.isLoggedIn &&
+            authToken == other.authToken &&
+            userId == other.userId &&
+            username == other.username &&
+            nickname == other.nickname &&
+            preferredStyle == other.preferredStyle &&
+            preferredCategory == other.preferredCategory &&
+            budgetMin == other.budgetMin &&
+            budgetMax == other.budgetMax &&
+            authLoading == other.authLoading &&
+            authError == other.authError &&
+            historyRecords == other.historyRecords &&
+            selectedHistoryRecord == other.selectedHistoryRecord &&
+            historyLoading == other.historyLoading &&
+            historyError == other.historyError &&
                 sceneImageBytes.contentEquals(other.sceneImageBytes) &&
                 voiceCommand == other.voiceCommand &&
                 styleDetected == other.styleDetected &&
@@ -125,6 +173,46 @@ class SharedFlowViewModel : ViewModel() {
     private val _state = MutableStateFlow(FlowState())
     val state: StateFlow<FlowState> = _state.asStateFlow()
 
+    fun initializeSession(context: Context) {
+        val token = UserSessionStore.loadToken(context)
+        if (token.isNullOrBlank()) {
+            _state.value = _state.value.copy(currentScreen = FlowScreen.Login)
+            return
+        }
+
+        _state.value = _state.value.copy(authLoading = true, authToken = token)
+        viewModelScope.launch {
+            repo.getProfile(token)
+                .onSuccess { profile ->
+                    _state.value = _state.value.copy(
+                        isLoggedIn = true,
+                        authToken = token,
+                        userId = profile.userId,
+                        username = profile.username,
+                        nickname = profile.nickname,
+                        preferredStyle = profile.preferredStyle,
+                        preferredCategory = profile.preferredCategory,
+                        budgetMin = profile.budgetMin,
+                        budgetMax = profile.budgetMax,
+                        authLoading = false,
+                        authError = null,
+                        currentScreen = FlowScreen.Home,
+                    )
+                    loadHistory()
+                }
+                .onFailure {
+                    UserSessionStore.clearToken(context)
+                    _state.value = _state.value.copy(
+                        isLoggedIn = false,
+                        authToken = null,
+                        authLoading = false,
+                        authError = "登录已失效，请重新登录",
+                        currentScreen = FlowScreen.Login,
+                    )
+                }
+        }
+    }
+
     // ── Navigation ──────────────────────────────────────────────
 
     fun navigateTo(screen: FlowScreen) {
@@ -133,14 +221,168 @@ class SharedFlowViewModel : ViewModel() {
 
     fun goBack() {
         val prev = when (_state.value.currentScreen) {
+            FlowScreen.Login -> FlowScreen.Login
             FlowScreen.Products -> FlowScreen.Home
             FlowScreen.Reconstruction -> FlowScreen.Products
             FlowScreen.ARPreview -> FlowScreen.Reconstruction
             FlowScreen.Checkout -> FlowScreen.ARPreview
+            FlowScreen.Profile -> FlowScreen.Home
+            FlowScreen.History -> FlowScreen.Home
+            FlowScreen.HistoryDetail -> FlowScreen.History
             FlowScreen.Legacy -> FlowScreen.Home
             FlowScreen.Home -> FlowScreen.Home
         }
         _state.value = _state.value.copy(currentScreen = prev)
+    }
+
+    fun goToLogin() {
+        _state.value = _state.value.copy(currentScreen = FlowScreen.Login, authError = null)
+    }
+
+    fun goToProfile() {
+        _state.value = _state.value.copy(currentScreen = FlowScreen.Profile)
+    }
+
+    fun goToHistory() {
+        _state.value = _state.value.copy(currentScreen = FlowScreen.History, selectedHistoryRecord = null)
+        loadHistory()
+    }
+
+    fun openHistoryDetail(item: UserHistoryRecord) {
+        _state.value = _state.value.copy(currentScreen = FlowScreen.HistoryDetail, selectedHistoryRecord = item)
+    }
+
+    // ── Auth/Profile/History ───────────────────────────────────
+
+    fun register(
+        context: Context,
+        username: String,
+        password: String,
+        nickname: String,
+        preferredStyle: String,
+        preferredCategory: String,
+        budgetMin: Double?,
+        budgetMax: Double?,
+    ) {
+        _state.value = _state.value.copy(authLoading = true, authError = null)
+        viewModelScope.launch {
+            repo.register(
+                RegisterRequest(
+                    username = username.trim(),
+                    password = password,
+                    nickname = nickname.trim(),
+                    preferredStyle = preferredStyle.trim(),
+                    preferredCategory = preferredCategory.trim(),
+                    budgetMin = budgetMin,
+                    budgetMax = budgetMax,
+                )
+            ).onSuccess { auth ->
+                UserSessionStore.saveToken(context, auth.token)
+                applyAuthProfile(auth.token, auth.profile)
+                _state.value = _state.value.copy(authLoading = false, currentScreen = FlowScreen.Home)
+                loadHistory()
+            }.onFailure { e ->
+                _state.value = _state.value.copy(authLoading = false, authError = e.message ?: "注册失败")
+            }
+        }
+    }
+
+    fun login(context: Context, username: String, password: String) {
+        _state.value = _state.value.copy(authLoading = true, authError = null)
+        viewModelScope.launch {
+            repo.login(LoginRequest(username.trim(), password))
+                .onSuccess { auth ->
+                    UserSessionStore.saveToken(context, auth.token)
+                    applyAuthProfile(auth.token, auth.profile)
+                    _state.value = _state.value.copy(authLoading = false, currentScreen = FlowScreen.Home)
+                    loadHistory()
+                }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(authLoading = false, authError = e.message ?: "登录失败")
+                }
+        }
+    }
+
+    fun logout(context: Context) {
+        val token = _state.value.authToken
+        viewModelScope.launch {
+            if (!token.isNullOrBlank()) {
+                repo.logout(token)
+            }
+            UserSessionStore.clearToken(context)
+            _state.value = FlowState(currentScreen = FlowScreen.Login)
+        }
+    }
+
+    fun updateProfile(
+        nickname: String,
+        preferredStyle: String,
+        preferredCategory: String,
+        budgetMin: Double?,
+        budgetMax: Double?,
+    ) {
+        val token = _state.value.authToken ?: return
+        _state.value = _state.value.copy(authLoading = true, authError = null)
+        viewModelScope.launch {
+            repo.updateProfile(
+                token,
+                ProfileUpdateRequest(
+                    nickname = nickname.trim(),
+                    preferredStyle = preferredStyle.trim(),
+                    preferredCategory = preferredCategory.trim(),
+                    budgetMin = budgetMin,
+                    budgetMax = budgetMax,
+                )
+            ).onSuccess { profile ->
+                applyAuthProfile(token, profile)
+                _state.value = _state.value.copy(authLoading = false)
+            }.onFailure { e ->
+                _state.value = _state.value.copy(authLoading = false, authError = e.message ?: "资料更新失败")
+            }
+        }
+    }
+
+    fun loadHistory(limit: Int = 50) {
+        val token = _state.value.authToken ?: return
+        _state.value = _state.value.copy(historyLoading = true, historyError = null)
+        viewModelScope.launch {
+            repo.getHistory(token, limit)
+                .onSuccess { list ->
+                    _state.value = _state.value.copy(
+                        historyLoading = false,
+                        historyRecords = list.map {
+                            UserHistoryRecord(
+                                id = it.id,
+                                actionType = it.actionType,
+                                queryText = it.queryText,
+                                createdAt = it.createdAt,
+                                summary = it.result["search_query"]?.toString()
+                                    ?: it.result["total_found"]?.toString()?.let { count -> "检索到 $count 条结果" }
+                                    ?: "",
+                                rawResult = it.result,
+                            )
+                        },
+                    )
+                }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(historyLoading = false, historyError = e.message ?: "历史记录加载失败")
+                }
+        }
+    }
+
+    private fun applyAuthProfile(token: String, profile: UserProfile) {
+        _state.value = _state.value.copy(
+            isLoggedIn = true,
+            authToken = token,
+            userId = profile.userId,
+            username = profile.username,
+            nickname = profile.nickname,
+            preferredStyle = profile.preferredStyle,
+            preferredCategory = profile.preferredCategory,
+            budgetMin = profile.budgetMin,
+            budgetMax = profile.budgetMax,
+            authError = null,
+        )
     }
 
     // ── Step 1: Analyze ─────────────────────────────────────────
@@ -182,7 +424,7 @@ class SharedFlowViewModel : ViewModel() {
                 val reqBody = it.toRequestBody("image/*".toMediaTypeOrNull())
                 MultipartBody.Part.createFormData("image", "scene.jpg", reqBody)
             }
-            val result = repo.analyzeEnvironment(imagePart, voiceBody)
+            val result = repo.analyzeEnvironment(_state.value.authToken, imagePart, voiceBody)
             result.onSuccess { resp ->
                 val structured = resp.structuredQuery
                 val style = resp.styleDetected
@@ -283,7 +525,7 @@ class SharedFlowViewModel : ViewModel() {
         _state.value = _state.value.copy(searchLoading = true, searchError = null)
         viewModelScope.launch {
             val req = ProductSearchRequest(category = query, maxResults = 10)
-            val result = repo.searchProducts(req)
+            val result = repo.searchProducts(_state.value.authToken, req)
             result.onSuccess { resp ->
                 val products = resp.products.map { p ->
                     val attrs = p.attributes
@@ -518,7 +760,20 @@ class SharedFlowViewModel : ViewModel() {
     }
 
     fun resetFlow() {
-        _state.value = FlowState()
+        val s = _state.value
+        _state.value = FlowState(
+            currentScreen = FlowScreen.Home,
+            isLoggedIn = s.isLoggedIn,
+            authToken = s.authToken,
+            userId = s.userId,
+            username = s.username,
+            nickname = s.nickname,
+            preferredStyle = s.preferredStyle,
+            preferredCategory = s.preferredCategory,
+            budgetMin = s.budgetMin,
+            budgetMax = s.budgetMax,
+            historyRecords = s.historyRecords,
+        )
     }
 
     // ── Utility ────────────────────────────────────────────────

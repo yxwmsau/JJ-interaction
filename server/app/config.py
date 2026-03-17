@@ -179,6 +179,13 @@ class Settings(BaseSettings):
             str(_repo_root() / "outputs"),
         )
     )
+    database_path: str = Field(
+        default_factory=lambda: os.getenv(
+            "DATABASE_PATH",
+            str(_repo_root() / "server" / "database" / "realitylink.db"),
+        )
+    )
+    auth_session_days: int = Field(default_factory=lambda: int(os.getenv("AUTH_SESSION_DAYS", "30")))
 
     # Model Paths (使用项目根目录的绝对路径)
     model_base_path: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE))
@@ -326,6 +333,7 @@ class Settings(BaseSettings):
     # -------------------- Path normalization --------------------
     @field_validator(
         "artifact_base_dir",
+        "database_path",
         "model_base_path",
         "birefnet_model",
         "rmbg_model",

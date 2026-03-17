@@ -1,0 +1,189 @@
+package com.realitylink.ui.history
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.realitylink.ui.FlowState
+import com.realitylink.ui.SharedFlowViewModel
+
+private data class HistoryCandidate(
+    val title: String,
+    val platform: String,
+    val imageUrl: String,
+    val productUrl: String,
+    val priceCny: String,
+    val dimensionsText: String,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HistoryDetailScreen(
+    state: FlowState,
+    viewModel: SharedFlowViewModel,
+) {
+    val record = state.selectedHistoryRecord
+    if (record == null) {
+        viewModel.goBack()
+        return
+    }
+
+    val candidates = extractCandidates(record.rawResult)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("历史详情") },
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.goBack() }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Card(modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = when (record.actionType) {
+                                "analyze" -> "场景分析"
+                                "search" -> "商品检索"
+                                else -> record.actionType
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text("查询词：${record.queryText}", style = MaterialTheme.typography.bodyMedium)
+                        if (record.summary.isNotBlank()) {
+                            Text("摘要：${record.summary}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        record.rawResult["scene_summary"]?.toString()?.takeIf { it.isNotBlank() }?.let {
+                            Text("场景：$it", style = MaterialTheme.typography.bodySmall)
+                        }
+                        record.rawResult["style_detected"]?.toString()?.takeIf { it.isNotBlank() }?.let {
+                            Text("风格：$it", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("时间：${record.createdAt}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            if (candidates.isEmpty()) {
+                item {
+                    Card(modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("本次记录暂无候选图片", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "提示：这是旧历史，或该次请求未返回候选图。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        text = "候选结果（最多5条）",
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+
+                items(candidates) { c ->
+                    Card(modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (c.imageUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = c.imageUrl,
+                                    contentDescription = c.title,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(180.dp),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                            Text(c.title, style = MaterialTheme.typography.bodyMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("平台：${c.platform}", style = MaterialTheme.typography.bodySmall)
+                                if (c.priceCny.isNotBlank()) {
+                                    Text("价格：${c.priceCny}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            if (c.dimensionsText.isNotBlank()) {
+                                Text("尺寸：${c.dimensionsText}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (c.productUrl.isNotBlank()) {
+                                Text(
+                                    text = c.productUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(10.dp)) }
+            }
+        }
+    }
+}
+
+private fun extractCandidates(raw: Map<String, Any>): List<HistoryCandidate> {
+    val list = raw["candidates"] as? List<*> ?: return emptyList()
+    return list.mapNotNull { item ->
+        val m = item as? Map<*, *> ?: return@mapNotNull null
+        val dims = m["dimensions"] as? Map<*, *>
+        val w = dims?.get("width_cm")?.toString()?.takeIf { it.isNotBlank() }
+        val h = dims?.get("height_cm")?.toString()?.takeIf { it.isNotBlank() }
+        val d = dims?.get("depth_cm")?.toString()?.takeIf { it.isNotBlank() }
+        val dimText = listOfNotNull(
+            w?.let { "W $it cm" },
+            h?.let { "H $it cm" },
+            d?.let { "D $it cm" },
+        ).joinToString(" | ")
+
+        HistoryCandidate(
+            title = m["title"]?.toString() ?: "",
+            platform = m["platform"]?.toString() ?: "",
+            imageUrl = m["image_url"]?.toString() ?: "",
+            productUrl = m["product_url"]?.toString() ?: "",
+            priceCny = m["price_cny"]?.toString() ?: "",
+            dimensionsText = dimText,
+        )
+    }
+}

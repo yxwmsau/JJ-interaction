@@ -6,7 +6,7 @@ Phase 1: Intent Perception & Multimodal Retrieval Router
 - Qwen2-VL: 多模态意图理解
 - Query Rewrite Agent: 结构化搜索词生成
 """
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request, Header
 from pydantic import BaseModel
 from typing import Optional, List
 from loguru import logger
@@ -17,6 +17,8 @@ from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi.responses import Response
+from app.routers.auth_common import extract_bearer_token
+from app.services.user_store import get_user_store
 
 router = APIRouter()
 
@@ -141,6 +143,7 @@ async def analyze_environment(
     request: Request,
     image: Optional[UploadFile] = File(None, description="环境照片(可选)"),
     voice_command: str = Form(..., description="用户语音指令"),
+    authorization: Optional[str] = Header(default=None),
 ):
     """
     Phase 1.1: 环境分析与意图理解
@@ -189,12 +192,57 @@ async def analyze_environment(
     except Exception:
         pass
 
-    return EnvironmentAnalysisResponse(
+    response = EnvironmentAnalysisResponse(
         space_constraints=result.get("space_constraints", {}),
         lighting_features=result.get("lighting_features", {}),
         style_detected=result.get("style_detected", "unknown"),
         structured_query=structured,
     )
+
+    # Best effort: persist user history when authenticated.
+    try:
+        token = extract_bearer_token(authorization)
+        if token:
+            user = get_user_store().get_user_by_token(token)
+            if user is not None:
+                history_candidates: list[dict] = []
+                raw_candidates = structured.get("candidates")
+                if isinstance(raw_candidates, list):
+                    for c in raw_candidates[:5]:
+                        if not isinstance(c, dict):
+                            continue
+                        dims = c.get("dimensions") if isinstance(c.get("dimensions"), dict) else {}
+                        history_candidates.append(
+                            {
+                                "title": c.get("title", ""),
+                                "platform": c.get("platform", ""),
+                                "image_url": c.get("image_url", ""),
+                                "product_url": c.get("product_url", ""),
+                                "price_cny": c.get("price_cny"),
+                                "dimensions": {
+                                    "width_cm": dims.get("width_cm") if isinstance(dims, dict) else None,
+                                    "height_cm": dims.get("height_cm") if isinstance(dims, dict) else None,
+                                    "depth_cm": dims.get("depth_cm") if isinstance(dims, dict) else None,
+                                },
+                            }
+                        )
+
+                get_user_store().add_history_record(
+                    user_id=user.user_id,
+                    action_type="analyze",
+                    query_text=voice_command,
+                    result={
+                        "style_detected": response.style_detected,
+                        "search_query": structured.get("search_query_zh") or structured.get("search_query", ""),
+                        "candidate_count": len(raw_candidates) if isinstance(raw_candidates, list) else 0,
+                        "scene_summary": ((structured.get("scene_understanding") or {}).get("scene_summary") if isinstance(structured.get("scene_understanding"), dict) else ""),
+                        "candidates": history_candidates,
+                    },
+                )
+    except Exception:
+        pass
+
+    return response
 
 
 @router.post("/search", response_model=ProductSearchResponse)
@@ -282,7 +330,46 @@ async def search_products(req: Request, request: ProductSearchRequest):
     except Exception:
         pass
 
-    return ProductSearchResponse(products=products, total_found=len(products))
+    response = ProductSearchResponse(products=products, total_found=len(products))
+
+    # Best effort: persist user history when authenticated.
+    try:
+        token = extract_bearer_token(req.headers.get("Authorization"))
+        if token:
+            user = get_user_store().get_user_by_token(token)
+            if user is not None:
+                history_candidates: list[dict] = []
+                for p in response.products[:5]:
+                    history_candidates.append(
+                        {
+                            "title": p.name,
+                            "platform": p.source,
+                            "image_url": p.image_url,
+                            "product_url": p.attributes.get("product_url") if isinstance(p.attributes, dict) else "",
+                            "price_cny": p.price,
+                            "dimensions": {
+                                "width_cm": p.attributes.get("width_cm") if isinstance(p.attributes, dict) else None,
+                                "height_cm": p.attributes.get("height_cm") if isinstance(p.attributes, dict) else None,
+                                "depth_cm": p.attributes.get("depth_cm") if isinstance(p.attributes, dict) else None,
+                            },
+                        }
+                    )
+
+                get_user_store().add_history_record(
+                    user_id=user.user_id,
+                    action_type="search",
+                    query_text=query,
+                    result={
+                        "total_found": response.total_found,
+                        "top_titles": [p.name for p in response.products[:3]],
+                        "search_query": query,
+                        "candidates": history_candidates,
+                    },
+                )
+    except Exception:
+        pass
+
+    return response
 
 
 @router.post("/rewrite-query")

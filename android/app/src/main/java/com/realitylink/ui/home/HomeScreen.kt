@@ -201,6 +201,20 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = { viewModel.goToHistory() }) {
+                Icon(
+                    Icons.Default.History,
+                    contentDescription = "历史记录",
+                    tint = Color.White,
+                )
+            }
+            IconButton(onClick = { viewModel.goToProfile() }) {
+                Icon(
+                    Icons.Default.Person,
+                    contentDescription = "个人中心",
+                    tint = Color.White,
+                )
+            }
             // Settings / legacy entry
             IconButton(
                 onClick = { viewModel.navigateTo(FlowScreen.Legacy) },
@@ -208,6 +222,13 @@ fun HomeScreen(
                 Icon(
                     Icons.Default.Settings,
                     contentDescription = "测试工具",
+                    tint = Color.White,
+                )
+            }
+            IconButton(onClick = { viewModel.logout(context) }) {
+                Icon(
+                    Icons.Default.Logout,
+                    contentDescription = "退出登录",
                     tint = Color.White,
                 )
             }
