@@ -201,6 +201,53 @@ private fun ImageThumb(
     )
 }
 
+private fun hasEnglish(text: String): Boolean = Regex("[A-Za-z]").containsMatchIn(text)
+
+private fun zhStyle(style: String): String {
+    val raw = style.trim()
+    if (raw.isBlank()) return raw
+    val lower = raw.lowercase()
+    val dict = linkedMapOf(
+        "neutral modern" to "中性现代",
+        "modern" to "现代",
+        "contemporary" to "当代",
+        "minimalist" to "极简",
+        "nordic" to "北欧",
+        "scandinavian" to "斯堪的纳维亚",
+        "industrial" to "工业",
+        "japandi" to "侘寂北欧",
+        "boho" to "波西米亚",
+        "classic" to "经典",
+        "vintage" to "复古",
+        "cozy" to "温馨"
+    )
+    for ((k, v) in dict) {
+        if (lower.contains(k)) return v
+    }
+    return raw
+}
+
+private fun zhOrFallback(text: String, fallback: String): String {
+    val raw = text.trim()
+    if (raw.isBlank()) return fallback
+    return if (hasEnglish(raw)) fallback else raw
+}
+
+private fun zhFollowUpQuestion(question: String): String {
+    val q = question.trim()
+    if (q.isBlank()) return q
+    if (!hasEnglish(q)) return q
+    val lower = q.lowercase()
+    return when {
+        lower.contains("replace") || lower.contains("existing sofa") -> "你是想替换现有沙发，还是新增一套沙发？"
+        lower.contains("dominant color") || lower.contains("style") -> "你偏好的主色调和风格是什么？"
+        lower.contains("size") || lower.contains("dimension") || lower.contains("constraint") -> "你的空间尺寸或摆放限制大概是多少？"
+        lower.contains("material") -> "你更倾向哪种材质（如布艺、皮质、科技布）？"
+        lower.contains("storage") || lower.contains("reclining") || lower.contains("feature") -> "你需要收纳、可躺靠、可拆洗等功能吗？"
+        else -> "你是否可以补充预算、尺寸和风格偏好，以便我给出更精准推荐？"
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IntentPerceptionScreen(onBack: () -> Unit) {
@@ -507,6 +554,7 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                             val sceneUnderstanding = (structured["scene_understanding"] as? Map<*, *>) ?: emptyMap<Any?, Any?>()
                             val followUpQuestions = (structured["follow_up_questions"] as? List<*>)
                                 ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                                ?.map { zhFollowUpQuestion(it) }
                                 ?: emptyList()
                             val candidatesAny = structured["candidates"]
                             val candidates = (candidatesAny as? List<*>)
@@ -521,15 +569,23 @@ fun IntentPerceptionScreen(onBack: () -> Unit) {
                             ) {
                                 item {
                                     Text(
-                                        "风格：${data.styleDetected}",
+                                        "风格：${zhStyle(data.styleDetected)}",
                                         fontWeight = FontWeight.SemiBold,
                                     )
-                                    val searchQuery = structured["search_query"]?.toString().orEmpty()
-                                    val reasoningBrief = structured["reasoning_brief"]?.toString().orEmpty()
-                                    val sceneSummary = sceneUnderstanding["scene_summary"]?.toString().orEmpty()
-                                    val targetZone = sceneUnderstanding["target_zone"]?.toString().orEmpty()
-                                    val roomType = sceneUnderstanding["room_type"]?.toString().orEmpty()
-                                    val userGoal = sceneUnderstanding["user_goal"]?.toString().orEmpty()
+                                    val searchQueryRaw = structured["search_query_zh"]?.toString()
+                                        ?: structured["search_query"]?.toString().orEmpty()
+                                    val reasoningBriefRaw = structured["reasoning_brief"]?.toString().orEmpty()
+                                    val sceneSummaryRaw = sceneUnderstanding["scene_summary"]?.toString().orEmpty()
+                                    val targetZoneRaw = sceneUnderstanding["target_zone"]?.toString().orEmpty()
+                                    val roomTypeRaw = sceneUnderstanding["room_type"]?.toString().orEmpty()
+                                    val userGoalRaw = sceneUnderstanding["user_goal"]?.toString().orEmpty()
+
+                                    val searchQuery = zhOrFallback(searchQueryRaw, "沙发 现代风 客厅 适合小户型")
+                                    val reasoningBrief = zhOrFallback(reasoningBriefRaw, "已结合你的需求和场景给出候选商品，可继续补充尺寸、材质和预算。")
+                                    val sceneSummary = zhOrFallback(sceneSummaryRaw, "用户希望改善客厅坐卧体验，当前建议优先选择舒适、易搭配的沙发。")
+                                    val targetZone = zhOrFallback(targetZoneRaw, "客厅主活动区域")
+                                    val roomType = zhOrFallback(roomTypeRaw, "客厅")
+                                    val userGoal = zhOrFallback(userGoalRaw, "提升舒适度与空间观感")
                                     if (searchQuery.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(

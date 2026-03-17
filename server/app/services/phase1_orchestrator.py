@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from loguru import logger
@@ -7,6 +8,71 @@ from loguru import logger
 from app.services.llm_client import get_llm_client
 from app.services.product_search import get_product_search_service
 from app.services.artifact_writer import get_artifact_writer
+
+
+_EN_RE = re.compile(r"[A-Za-z]")
+
+
+def _has_english(text: str) -> bool:
+    return bool(_EN_RE.search(text or ""))
+
+
+def _default_followups(category: str, voice_command: str) -> list[str]:
+    c = (category or "").lower()
+    v = (voice_command or "").lower()
+    if "sofa" in c or "沙发" in v:
+        return [
+            "你是想替换现有沙发，还是新增一套沙发？",
+            "你偏好的颜色和风格是什么？",
+            "你的空间大概尺寸是多少（长宽高）？",
+            "你更看重坐感舒适度、收纳功能还是外观？",
+        ]
+    return [
+        "你希望放在房间的哪个位置？",
+        "你偏好的风格和颜色是什么？",
+        "你的预算范围大概是多少？",
+        "是否有明确尺寸上限（宽/深/高）？",
+    ]
+
+
+def _normalize_intent_language(intent: dict[str, Any], voice_command: str) -> dict[str, Any]:
+    if not isinstance(intent, dict):
+        return {}
+
+    out = dict(intent)
+    category = str(out.get("category") or "")
+
+    followups_raw = out.get("follow_up_questions")
+    followups = []
+    if isinstance(followups_raw, list):
+        for q in followups_raw:
+            if not isinstance(q, str):
+                continue
+            q = q.strip()
+            if not q:
+                continue
+            if not _has_english(q):
+                followups.append(q)
+    if not followups:
+        followups = _default_followups(category, voice_command)
+    out["follow_up_questions"] = followups
+
+    rb = out.get("reasoning_brief")
+    if not isinstance(rb, str) or _has_english(rb):
+        out["reasoning_brief"] = "已结合你的需求与空间场景给出候选商品，可继续补充风格、尺寸和预算以提升匹配度。"
+
+    su = out.get("scene_understanding")
+    if isinstance(su, dict):
+        su2 = dict(su)
+        scene_summary = su2.get("scene_summary")
+        if not isinstance(scene_summary, str) or _has_english(scene_summary):
+            su2["scene_summary"] = "已识别为客厅软装推荐场景，建议优先关注舒适度、尺寸匹配与风格统一。"
+        user_goal = su2.get("user_goal")
+        if not isinstance(user_goal, str) or _has_english(user_goal):
+            su2["user_goal"] = "提升空间舒适度与整体观感"
+        out["scene_understanding"] = su2
+
+    return out
 
 
 async def run_phase1_recommendation(
@@ -35,9 +101,11 @@ async def run_phase1_recommendation(
             "2) 用户同时给出图片语境和功能需求，例如这个角落太空、沙发区想更舒适。\n"
             "3) 用户会给语音口语化表达，存在省略、模糊、跳跃。\n"
             "输出严格 JSON，不要解释。\n"
+            "重要约束：除 search_query 这个 Amazon 检索词可以是英文外，其他所有自然语言字段必须是中文，不能夹杂英文句子。\n"
             "任务：\n"
             "1) 判断最适合推荐的商品品类（category）。\n"
             "2) 给出适合 Amazon 检索的 search_query，优先输出可搜索的英文短语，也可混合尺寸/风格关键词。\n"
+            "2.1) 同时给出 search_query_zh，要求是 search_query 的中文表达，用于前端展示。\n"
             "3) 生成结构化 filters，包含 style/color/material/price_range/size_hints/use_case。\n"
             "4) 输出 scene_understanding，描述空间类型、目标摆放区、现有家具、色彩、风格、光照、空间约束和用户真实目标。\n"
             "5) 如果用户需求仍然模糊，给出 follow_up_questions，但不要阻塞当前推荐。\n"
@@ -45,6 +113,7 @@ async def run_phase1_recommendation(
             "{\n"
             "  \"category\": \"floor_lamp/sofa/table/...\",\n"
             "  \"search_query\": \"amazon-searchable phrase\",\n"
+            "  \"search_query_zh\": \"用于展示的中文检索词\",\n"
             "  \"filters\": {\n"
             "     \"style\": \"...\",\n"
             "     \"color\": [\"...\"],\n"
@@ -83,6 +152,7 @@ async def run_phase1_recommendation(
 
         try:
             intent = await llm.chat_json(prompt=prompt, image_bytes=(scene_image_bytes or None))
+            intent = _normalize_intent_language(intent, voice_command)
             search_query = (intent.get("search_query") or voice_command).strip()
         except Exception as e:
             logger.warning(f"LLM intent analysis failed; fallback to raw query: {e}")
@@ -173,6 +243,7 @@ async def run_phase1_recommendation(
     return {
         "category": intent.get("category"),
         "search_query": search_query,
+        "search_query_zh": intent.get("search_query_zh") or search_query,
         "filters": intent.get("filters", {}),
         "reasoning_brief": intent.get("reasoning_brief"),
         "scene_understanding": scene_understanding,

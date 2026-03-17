@@ -162,6 +162,7 @@ class SharedFlowViewModel : ViewModel() {
                 val lighting = sceneUnderstanding["lighting"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
                 val followUps = (structured["follow_up_questions"] as? List<*>)
                     ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                    ?.map { localizeFollowUpQuestion(it) }
                     ?: emptyList()
                 val rawCandidates = (structured["candidates"] as? List<*>)
                     ?.filterIsInstance<Map<*, *>>() ?: emptyList()
@@ -178,10 +179,12 @@ class SharedFlowViewModel : ViewModel() {
                         depthCm = (dims?.get("depth_cm") as? Number)?.toDouble(),
                     )
                 }
-                _state.value = _state.value.copy(
-                    analyzeLoading = false,
-                    styleDetected = style,
-                    analysisSearchQuery = structured["search_query"]?.toString() ?: "",
+                        _state.value = _state.value.copy(
+                            analyzeLoading = false,
+                            styleDetected = localizeStyleText(style),
+                            analysisSearchQuery = structured["search_query_zh"]?.toString()
+                                ?: structured["search_query"]?.toString()
+                                ?: "",
                     reasoningBrief = structured["reasoning_brief"]?.toString() ?: "",
                     sceneSummary = sceneUnderstanding["scene_summary"]?.toString()
                         ?: buildSceneSummary(sceneUnderstanding),
@@ -198,6 +201,47 @@ class SharedFlowViewModel : ViewModel() {
                     analyzeError = e.message ?: "分析失败",
                 )
             }
+        }
+    }
+
+    private fun localizeStyleText(style: String): String {
+        val raw = style.trim()
+        if (raw.isBlank()) return raw
+        val lower = raw.lowercase()
+        val dict = linkedMapOf(
+            "neutral modern" to "中性现代",
+            "modern" to "现代",
+            "contemporary" to "当代",
+            "minimalist" to "极简",
+            "nordic" to "北欧",
+            "scandinavian" to "斯堪的纳维亚",
+            "industrial" to "工业",
+            "japandi" to "侘寂北欧",
+            "boho" to "波西米亚",
+            "classic" to "经典",
+            "vintage" to "复古",
+            "cozy" to "温馨"
+        )
+
+        for ((k, v) in dict) {
+            if (lower.contains(k)) return v
+        }
+        return raw
+    }
+
+    private fun localizeFollowUpQuestion(question: String): String {
+        val q = question.trim()
+        if (q.isBlank()) return q
+        if (!Regex("[A-Za-z]").containsMatchIn(q)) return q
+        val lower = q.lowercase()
+
+        return when {
+            lower.contains("replace") || lower.contains("existing sofa") -> "你是想替换现有沙发，还是新增一套沙发？"
+            lower.contains("dominant color") || lower.contains("style") || lower.contains("aiming for") -> "你偏好的主色调和风格是什么？"
+            lower.contains("size") || lower.contains("dimension") || lower.contains("constraint") -> "你的空间尺寸或摆放限制大概是多少？"
+            lower.contains("material") -> "你更倾向哪种材质（如布艺、皮质、科技布）？"
+            lower.contains("storage") || lower.contains("reclining") || lower.contains("feature") -> "你需要收纳、可躺靠、可拆洗等功能吗？"
+            else -> "你是否可以补充预算、尺寸和风格偏好，以便我给出更精准推荐？"
         }
     }
 

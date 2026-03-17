@@ -54,7 +54,11 @@ class LLMClient:
         if not self.enabled():
             raise RuntimeError("LLM client is not configured: missing base_url/api_key/model")
 
-        url = f"{self.base_url}/v1/chat/completions"
+        # 自动兼容 base_url 是否带 /v1，避免重复
+        if self.base_url.endswith("/v1"):
+            url = f"{self.base_url}/chat/completions"
+        else:
+            url = f"{self.base_url}/v1/chat/completions"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",

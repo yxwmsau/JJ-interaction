@@ -33,6 +33,12 @@ _DIMENSION_3D_RE = re.compile(
     r"(?P<a>\d+(?:\.\d+)?)\s*[x×]\s*(?P<b>\d+(?:\.\d+)?)\s*[x×]\s*(?P<c>\d+(?:\.\d+)?)(?:\s*(?P<unit>cm|centimeters?|inches?|inch|in))?",
     re.IGNORECASE,
 )
+_DIMENSION_3D_LABELED_RE = re.compile(
+    r"(?P<a>\d+(?:\.\d+)?)\s*(?:\"|cm|centimeters?|inches?|inch|in)?\s*(?P<a_axis>[dwhl])\s*[x×]\s*"
+    r"(?P<b>\d+(?:\.\d+)?)\s*(?:\"|cm|centimeters?|inches?|inch|in)?\s*(?P<b_axis>[dwhl])\s*[x×]\s*"
+    r"(?P<c>\d+(?:\.\d+)?)\s*(?:\"|cm|centimeters?|inches?|inch|in)?\s*(?P<c_axis>[dwhl])",
+    re.IGNORECASE,
+)
 _DIMENSION_2D_RE = re.compile(
     r"(?P<a>\d+(?:\.\d+)?)\s*[x×]\s*(?P<b>\d+(?:\.\d+)?)(?:\s*(?P<unit>cm|centimeters?|inches?|inch|in))?",
     re.IGNORECASE,
@@ -50,6 +56,15 @@ def _unit_to_cm(value: float, unit: Optional[str]) -> float:
     if unit.lower().startswith("in"):
         return round(value * INCH_TO_CM, 2)
     return round(value, 2)
+
+
+def _infer_common_unit(text: str) -> Optional[str]:
+    lowered = (text or "").lower()
+    if any(token in lowered for token in ('"', " inches", " inch", " in")):
+        return "in"
+    if "cm" in lowered or "centimeter" in lowered:
+        return "cm"
+    return None
 
 
 def _upgrade_amazon_image(url: Optional[str]) -> Optional[str]:
@@ -86,6 +101,22 @@ def extract_dimensions_from_text(text: str) -> dict[str, Any]:
 
     normalized = str(text).replace("，", " ").replace(",", " ")
 
+    match = _DIMENSION_3D_LABELED_RE.search(normalized)
+    if match:
+        unit = _infer_common_unit(normalized)
+        axis_map = {
+            match.group("a_axis").lower(): _unit_to_cm(float(match.group("a")), unit),
+            match.group("b_axis").lower(): _unit_to_cm(float(match.group("b")), unit),
+            match.group("c_axis").lower(): _unit_to_cm(float(match.group("c")), unit),
+        }
+        return {
+            "width_cm": axis_map.get("w"),
+            "depth_cm": axis_map.get("d") or axis_map.get("l"),
+            "height_cm": axis_map.get("h"),
+            "source": "heuristic:dimension_3d_labeled",
+            "confidence": 0.9 if unit else 0.78,
+        }
+
     match = _DIMENSION_3D_RE.search(normalized)
     if match:
         unit = match.group("unit")
@@ -121,8 +152,9 @@ def extract_dimensions_from_text(text: str) -> dict[str, Any]:
     return out
 
 
+
 class ProductSearchService:
-    """Amazon-only search backed by Rainforest API."""
+    """Amazon search: Rainforest API, ScraperAPI, or demo."""
 
     def __init__(self):
         self.provider = (getattr(settings, "product_search_provider", "auto") or "auto").lower()
@@ -131,15 +163,45 @@ class ProductSearchService:
         self.rainforest_base_url = getattr(settings, "rainforest_base_url", "https://api.rainforestapi.com/request")
         self.amazon_domain = getattr(settings, "rainforest_amazon_domain", "amazon.com")
         self.max_detail_requests = max(1, int(getattr(settings, "rainforest_max_detail_requests", 8)))
+        self.scraperapi_key = getattr(settings, "scraperapi_key", "")
 
     def _has_rainforest(self) -> bool:
         return bool(self.rainforest_api_key)
+
+    def _has_scraperapi(self) -> bool:
+        return bool(self.scraperapi_key)
+
 
     async def search(self, query: str, *, limit: int = 5) -> list[ProductCandidate]:
         query = (query or "").strip()
         if not query:
             return []
 
+        simplified_query = self._simplify_query(query)
+
+        # 优先 ScraperAPI
+        if self.provider == "scraperapi" and self._has_scraperapi():
+            try:
+                candidates = await self._search_scraperapi(query, limit=max(limit * 2, 8))
+                if not candidates and simplified_query and simplified_query != query:
+                    candidates = await self._search_scraperapi(simplified_query, limit=max(limit * 2, 8))
+                if candidates:
+                    await self._enrich_candidates_scraperapi(candidates[: self.max_detail_requests])
+                    return self._dedupe_candidates(candidates)[:limit]
+            except Exception as e:
+                logger.warning(f"ScraperAPI search failed: {e}")
+                if simplified_query and simplified_query != query:
+                    try:
+                        candidates = await self._search_scraperapi(simplified_query, limit=max(limit * 2, 8))
+                        if candidates:
+                            await self._enrich_candidates_scraperapi(candidates[: self.max_detail_requests])
+                            return self._dedupe_candidates(candidates)[:limit]
+                    except Exception as e2:
+                        logger.warning(f"ScraperAPI simplified-query retry failed: {e2}; falling back to demo results")
+                else:
+                    logger.warning("ScraperAPI has no usable fallback query; falling back to demo results")
+
+        # Rainforest 兜底
         if self.provider in {"rainforest", "auto"} and self._has_rainforest():
             try:
                 candidates = await self._search_rainforest(query, limit=max(limit * 2, 8))
@@ -150,6 +212,173 @@ class ProductSearchService:
                 logger.warning(f"Rainforest search failed: {e}; falling back to demo results")
 
         return self._demo_candidates(query, limit=limit)
+
+    async def _search_scraperapi(self, query: str, limit: int) -> list[ProductCandidate]:
+        url = "https://api.scraperapi.com/structured/amazon/search"
+        params = {
+            "api_key": self.scraperapi_key,
+            "query": query,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+            resp = await client.get(url, params=params)
+            resp.raise_for_status()
+            data = resp.json()
+        results = data.get("results") or []
+        candidates: list[ProductCandidate] = []
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("name") or "").strip()
+            product_url = str(item.get("url") or "").strip()
+            asin = str(item.get("asin") or "").strip()
+            if not title or not product_url:
+                continue
+            price_str = item.get("price_string") or ""
+            price = None
+            try:
+                price = float(price_str.replace("$", "").replace(",", "").strip()) if price_str else None
+            except Exception:
+                price = None
+            dims = extract_dimensions_from_text(title)
+            candidates.append(
+                ProductCandidate(
+                    title=title,
+                    platform="amazon",
+                    product_url=product_url,
+                    image_url=_upgrade_amazon_image(item.get("image")),
+                    price_cny=price,
+                    raw={"asin": asin, "search_result": item, "price": {"raw": price_str, "value": price}},
+                    width_cm=dims.get("width_cm"),
+                    height_cm=dims.get("height_cm"),
+                    depth_cm=dims.get("depth_cm"),
+                    dimension_source=dims.get("source"),
+                    dimension_confidence=dims.get("confidence"),
+                )
+            )
+            if len(candidates) >= limit:
+                break
+        return candidates
+
+    def _simplify_query(self, query: str) -> str:
+        # Keep only core keywords to improve robustness on strict providers.
+        cleaned = re.sub(r"[^\w\u4e00-\u9fff\s]", " ", query.lower())
+        tokens = [t for t in cleaned.split() if t]
+        if not tokens:
+            return ""
+
+        stopwords = {
+            "with", "for", "and", "the", "a", "an", "to", "of", "in", "on", "room", "living",
+            "comfortable", "modern", "design",
+        }
+        filtered = [t for t in tokens if t not in stopwords]
+        core = filtered[:6] if filtered else tokens[:4]
+        return " ".join(core).strip()
+
+    async def _scraperapi_product_request(self, asin: str) -> dict[str, Any]:
+        url = "https://api.scraperapi.com/structured/amazon/product"
+        params = {
+            "api_key": self.scraperapi_key,
+            "asin": asin,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+            response = await client.get(url, params=params)
+            response.raise_for_status()
+            return response.json()
+
+    async def _enrich_candidates_scraperapi(self, candidates: list[ProductCandidate]) -> None:
+        semaphore = asyncio.Semaphore(4)
+
+        async def enrich_one(candidate: ProductCandidate) -> None:
+            asin = ""
+            if isinstance(candidate.raw, dict):
+                asin = str(candidate.raw.get("asin") or "").strip()
+            if not asin:
+                return
+
+            async with semaphore:
+                try:
+                    product = await self._scraperapi_product_request(asin)
+                except Exception as e:
+                    logger.debug(f"ScraperAPI product detail failed for {asin}: {e}")
+                    return
+
+            images = product.get("high_res_images") or product.get("images") or []
+            if isinstance(images, list):
+                first_image = next((img for img in images if isinstance(img, str) and img.strip()), None)
+                candidate.image_url = _upgrade_amazon_image(first_image) or candidate.image_url
+
+            if candidate.price_cny is None:
+                pricing = str(product.get("pricing") or "").strip()
+                if pricing:
+                    try:
+                        candidate.price_cny = float(pricing.replace("$", "").replace(",", "").strip())
+                    except Exception:
+                        pass
+
+            dims = self._extract_dimensions_from_scraperapi_product(product)
+            if dims:
+                candidate.width_cm = dims.get("width_cm", candidate.width_cm)
+                candidate.height_cm = dims.get("height_cm", candidate.height_cm)
+                candidate.depth_cm = dims.get("depth_cm", candidate.depth_cm)
+                candidate.dimension_source = dims.get("source", candidate.dimension_source)
+                candidate.dimension_confidence = dims.get("confidence", candidate.dimension_confidence)
+
+            if isinstance(candidate.raw, dict):
+                candidate.raw["product_detail"] = {
+                    "asin": asin,
+                    "product_information": product.get("product_information") or {},
+                    "feature_bullets": product.get("feature_bullets") or [],
+                    "images": product.get("high_res_images") or product.get("images") or [],
+                }
+
+        await asyncio.gather(*(enrich_one(candidate) for candidate in candidates), return_exceptions=True)
+
+    def _extract_dimensions_from_scraperapi_product(self, product: dict[str, Any]) -> dict[str, Any]:
+        texts: list[str] = []
+
+        info = product.get("product_information") or {}
+        if isinstance(info, dict):
+            prioritized_keys = (
+                "item_dimensions_d_x_w_x_h",
+                "item_dimensions",
+                "product_dimensions",
+            )
+            for key in prioritized_keys:
+                value = info.get(key)
+                if isinstance(value, str) and value.strip():
+                    texts.append(value)
+
+            for key, value in info.items():
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                lowered = str(key).lower()
+                if any(token in lowered for token in ("dimension", "width", "height", "depth", "length", "size")):
+                    texts.append(value)
+
+        bullets = product.get("feature_bullets") or []
+        if isinstance(bullets, list):
+            texts.extend([item for item in bullets if isinstance(item, str)])
+
+        description = product.get("full_description")
+        if isinstance(description, str) and description.strip():
+            texts.append(description)
+
+        seen: set[str] = set()
+        for text in texts:
+            normalized = text.strip()
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            dims = extract_dimensions_from_text(normalized)
+            if dims:
+                dims["source"] = "scraperapi:product_detail"
+                dims["confidence"] = 0.94 if normalized in {
+                    str(info.get("item_dimensions_d_x_w_x_h") or "").strip(),
+                    str(info.get("item_dimensions") or "").strip(),
+                    str(info.get("product_dimensions") or "").strip(),
+                } else 0.8
+                return dims
+        return {}
 
     def _request_params(self, request_type: str, **extra: Any) -> dict[str, Any]:
         params: dict[str, Any] = {

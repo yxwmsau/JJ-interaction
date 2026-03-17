@@ -113,7 +113,7 @@ class Settings(BaseSettings):
     # ==================== Product Search Providers ====================
     # Selection: auto -> rainforest -> demo
     # Values: auto | rainforest | demo
-    product_search_provider: Literal["auto", "rainforest", "demo"] = Field(
+    product_search_provider: Literal["auto", "rainforest", "demo", "scraperapi"] = Field(
         default_factory=lambda: os.getenv("PRODUCT_SEARCH_PROVIDER", "auto").lower()
         if os.getenv("PRODUCT_SEARCH_PROVIDER")
         else "auto"
@@ -128,6 +128,7 @@ class Settings(BaseSettings):
     rainforest_max_detail_requests: int = Field(
         default_factory=lambda: int(os.getenv("RAINFOREST_MAX_DETAIL_REQUESTS", "8"))
     )
+    scraperapi_key: str = Field(default_factory=lambda: os.getenv("SCRAPERAPI_KEY", ""))
     product_search_timeout_s: int = Field(default_factory=lambda: int(os.getenv("PRODUCT_SEARCH_TIMEOUT_S", "20")))
 
     # ==================== Artifacts for Downstream Modules ====================
