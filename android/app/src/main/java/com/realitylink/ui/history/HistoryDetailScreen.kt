@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.realitylink.ui.CandidateProduct
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
 
@@ -35,6 +37,9 @@ private data class HistoryCandidate(
     val productUrl: String,
     val priceCny: String,
     val dimensionsText: String,
+    val widthCm: Double?,
+    val heightCm: Double?,
+    val depthCm: Double?,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,6 +159,25 @@ fun HistoryDetailScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.selectProduct(
+                                        CandidateProduct(
+                                            title = c.title,
+                                            platform = c.platform,
+                                            productUrl = c.productUrl,
+                                            imageUrl = c.imageUrl,
+                                            priceCny = c.priceCny.toDoubleOrNull(),
+                                            widthCm = c.widthCm,
+                                            heightCm = c.heightCm,
+                                            depthCm = c.depthCm,
+                                        )
+                                    )
+                                }
+                            ) {
+                                Text("重新3D建模")
+                            }
                         }
                     }
                 }
@@ -184,6 +208,9 @@ private fun extractCandidates(raw: Map<String, Any>): List<HistoryCandidate> {
             productUrl = m["product_url"]?.toString() ?: "",
             priceCny = m["price_cny"]?.toString() ?: "",
             dimensionsText = dimText,
+            widthCm = w?.toDoubleOrNull(),
+            heightCm = h?.toDoubleOrNull(),
+            depthCm = d?.toDoubleOrNull(),
         )
     }
 }
