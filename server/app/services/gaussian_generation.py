@@ -108,6 +108,10 @@ class GaussianGenerationService:
             "1.5",
             "--unsharp_threshold",
             "2",
+            "--composite_mode",
+            "premul-gray",
+            "--background_gray",
+            "0.5",
         ]
         if fancy_video:
             cmd.append("--fancy_video")

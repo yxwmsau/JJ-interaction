@@ -43,12 +43,26 @@ def _load_images_from_dir(views_dir: Path) -> list[Path]:
     return unique
 
 
-def _rgba_to_rgb_white(img: Image.Image) -> Image.Image:
-    if img.mode in ("RGBA", "LA"):
-        bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
-        bg.alpha_composite(img.convert("RGBA"))
-        return bg.convert("RGB")
-    return img.convert("RGB")
+def _rgba_to_rgb_composited(
+    img: Image.Image,
+    mode: str = "premul-gray",
+    background_gray: float = 0.5,
+) -> Image.Image:
+    rgba = img.convert("RGBA")
+    arr = np.asarray(rgba, dtype=np.float32) / 255.0
+    rgb = arr[..., :3]
+    alpha = arr[..., 3:4]
+
+    if mode == "white":
+        bg_rgb = np.ones_like(rgb, dtype=np.float32)
+    else:
+        g = float(np.clip(background_gray, 0.0, 1.0))
+        bg_rgb = np.full_like(rgb, g, dtype=np.float32)
+
+    # Premultiplied alpha composition to avoid white fringe artifacts.
+    out = rgb * alpha + bg_rgb * (1.0 - alpha)
+    out_u8 = np.clip(out * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    return Image.fromarray(out_u8, mode="RGB")
 
 
 def _alpha_bbox(img: Image.Image, threshold: int = 8) -> tuple[int, int, int, int] | None:
@@ -157,6 +171,18 @@ def main() -> None:
         default=2,
         help="unsharp threshold",
     )
+    parser.add_argument(
+        "--composite_mode",
+        choices=["white", "premul-gray"],
+        default="premul-gray",
+        help="RGBA-to-RGB compositing mode before feeding LGM",
+    )
+    parser.add_argument(
+        "--background_gray",
+        type=float,
+        default=0.5,
+        help="background gray value for premul-gray mode (0..1)",
+    )
     args = parser.parse_args()
 
     opt: Options = config_defaults[args.config]
@@ -216,7 +242,11 @@ def main() -> None:
                 threshold=args.alpha_threshold,
                 padding_ratio=args.alpha_crop_padding,
             )
-        img = _rgba_to_rgb_white(img)
+        img = _rgba_to_rgb_composited(
+            img,
+            mode=args.composite_mode,
+            background_gray=args.background_gray,
+        )
         if args.unsharp_amount and args.unsharp_amount > 0:
             img = img.filter(
                 ImageFilter.UnsharpMask(
