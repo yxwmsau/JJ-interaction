@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 from loguru import logger
@@ -50,6 +51,8 @@ _NAMED_DIMENSION_RES = {
     "height_cm": re.compile(r"(?:height|高)\s*[:：]?\s*(?P<v>\d+(?:\.\d+)?)\s*(?P<unit>cm|centimeters?|inches?|inch|in)", re.IGNORECASE),
     "depth_cm": re.compile(r"(?:depth|length|deep|深)\s*[:：]?\s*(?P<v>\d+(?:\.\d+)?)\s*(?P<unit>cm|centimeters?|inch|in)", re.IGNORECASE),
 }
+
+_ASIN_RE = re.compile(r"/dp/([A-Z0-9]{10})(?:[/?]|$)", re.IGNORECASE)
 
 
 def _unit_to_cm(value: float, unit: Optional[str]) -> float:
@@ -154,6 +157,74 @@ def extract_dimensions_from_text(text: str) -> dict[str, Any]:
     return out
 
 
+def _extract_asin_from_url(url: str) -> str:
+    try:
+        text = (url or "").strip()
+        if not text:
+            return ""
+        match = _ASIN_RE.search(text)
+        if match:
+            return match.group(1).upper()
+    except Exception:
+        pass
+    return ""
+
+
+def _canonical_amazon_dp_url(asin: str, amazon_domain: str) -> str:
+    domain = (amazon_domain or "amazon.com").strip()
+    if not domain.startswith("amazon."):
+        domain = "amazon.com"
+    return f"https://www.{domain}/dp/{asin}"
+
+
+def _normalize_amazon_product_url(raw_url: str, asin: str, amazon_domain: str) -> str:
+    asin_norm = (asin or "").strip().upper()
+    if re.fullmatch(r"[A-Z0-9]{10}", asin_norm):
+        return _canonical_amazon_dp_url(asin_norm, amazon_domain)
+
+    text = (raw_url or "").strip()
+    if not text:
+        return ""
+
+    try:
+        parsed = urlparse(text)
+    except Exception:
+        parsed = None
+
+    candidate = text
+
+    # Many sponsored results return amazon redirect URLs with real target in `url` query.
+    if parsed is not None:
+        qs = parse_qs(parsed.query)
+        nested = qs.get("url")
+        if nested:
+            nested_url = unquote(str(nested[0]))
+            if nested_url.startswith("/"):
+                nested_url = f"https://www.{(amazon_domain or 'amazon.com').strip()}{nested_url}"
+            candidate = nested_url or candidate
+
+        # Some endpoints return relay links with /https://www.amazon.com/... embedded in path.
+        if "/https://www.amazon." in parsed.path:
+            idx = parsed.path.find("/https://")
+            if idx >= 0:
+                embedded = parsed.path[idx + 1 :]
+                candidate = unquote(embedded) or candidate
+
+    asin_from_url = _extract_asin_from_url(candidate)
+    if asin_from_url:
+        return _canonical_amazon_dp_url(asin_from_url, amazon_domain)
+
+    # As a fallback, keep the resolved candidate if it still points to amazon.
+    try:
+        host = (urlparse(candidate).hostname or "").lower()
+        if "amazon." in host:
+            return candidate
+    except Exception:
+        pass
+
+    return text
+
+
 
 class ProductSearchService:
     """Amazon search: Rainforest API, ScraperAPI, or demo."""
@@ -241,8 +312,9 @@ class ProductSearchService:
             if not isinstance(item, dict):
                 continue
             title = str(item.get("name") or "").strip()
-            product_url = str(item.get("url") or "").strip()
+            raw_product_url = str(item.get("url") or "").strip()
             asin = str(item.get("asin") or "").strip()
+            product_url = _normalize_amazon_product_url(raw_product_url, asin, self.amazon_domain)
             if not title or not product_url:
                 continue
             price_str = item.get("price_string") or ""
@@ -259,7 +331,13 @@ class ProductSearchService:
                     product_url=product_url,
                     image_url=_upgrade_amazon_image(item.get("image")),
                     price_cny=price,
-                    raw={"asin": asin, "search_result": item, "price": {"raw": price_str, "value": price}},
+                    raw={
+                        "asin": asin,
+                        "search_result": item,
+                        "price": {"raw": price_str, "value": price},
+                        "product_url_raw": raw_product_url,
+                        "product_url_canonical": product_url,
+                    },
                     width_cm=dims.get("width_cm"),
                     height_cm=dims.get("height_cm"),
                     depth_cm=dims.get("depth_cm"),
@@ -425,8 +503,9 @@ class ProductSearchService:
                 continue
 
             title = str(item.get("title") or "").strip()
-            product_url = str(item.get("link") or "").strip()
+            raw_product_url = str(item.get("link") or "").strip()
             asin = str(item.get("asin") or "").strip()
+            product_url = _normalize_amazon_product_url(raw_product_url, asin, self.amazon_domain)
             if not title or not product_url or not asin:
                 continue
 
@@ -439,7 +518,13 @@ class ProductSearchService:
                     product_url=product_url,
                     image_url=_upgrade_amazon_image(item.get("image") or item.get("thumbnail")),
                     price_cny=price_info.get("value"),
-                    raw={"asin": asin, "search_result": item, "price": price_info},
+                    raw={
+                        "asin": asin,
+                        "search_result": item,
+                        "price": price_info,
+                        "product_url_raw": raw_product_url,
+                        "product_url_canonical": product_url,
+                    },
                     width_cm=dims.get("width_cm"),
                     height_cm=dims.get("height_cm"),
                     depth_cm=dims.get("depth_cm"),
