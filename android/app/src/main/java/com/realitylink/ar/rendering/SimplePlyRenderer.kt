@@ -34,8 +34,8 @@ class SimplePlyRenderer {
     private val modelViewMatrix = FloatArray(16)
     private val modelViewProjectionMatrix = FloatArray(16)
 
-    fun createOnGlThread(context: Context, plyFile: String) {
-        val vertices = loadPly(context, plyFile) ?: return
+    fun createOnGlThread(context: Context, plyFile: String, targetSizeMeters: Float? = null) {
+        val vertices = loadPly(context, plyFile, targetSizeMeters) ?: return
         vertexCount = vertices.limit() / 7 // x,y,z, r,g,b,a (attributes structure)
 
         // Create VBO
@@ -92,7 +92,7 @@ class SimplePlyRenderer {
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
-    private fun loadPly(context: Context, filename: String): FloatBuffer? {
+    private fun loadPly(context: Context, filename: String, targetSizeMeters: Float? = null): FloatBuffer? {
         try {
             // Need a stream we can read lines from AND read bytes from reliably.
             val stream = java.io.BufferedInputStream(
@@ -277,8 +277,8 @@ class SimplePlyRenderer {
             // ==========================================
             // 如果传入了 explicitScale > 0，则缩放到该尺寸（最长边 = explicitScale 米）
             // 如果 explicitScale <= 0，则假设模型已经是米单位，只做居中处理
-            val targetSize = 2.0f // 默认为2米（例如沙发），或者由外部传入
-            normalizePointCloud(floatBuffer, vertexCount, targetSize)
+            val effectiveTarget = targetSizeMeters ?: 2.0f
+            normalizePointCloud(floatBuffer, vertexCount, effectiveTarget)
             
             return floatBuffer
 

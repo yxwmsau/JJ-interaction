@@ -745,16 +745,20 @@ class SharedFlowViewModel : ViewModel() {
 
     fun executeAgent() {
         val product = _state.value.selectedProduct ?: return
-        _state.value = _state.value.copy(agentStatus = "running", agentMessage = "正在启动购物代理...")
+        _state.value = _state.value.copy(agentStatus = "running", agentMessage = "正在启动以图搜同款代理...")
         viewModelScope.launch {
             val task = AgentTask(
-                taskType = "purchase",
+                taskType = "image_search_similar",
                 productName = product.title,
                 productSku = product.skuId,
                 targetApps = _state.value.selectedPlatforms,
                 attributes = mapOf(
                     "price" to (product.priceCny ?: 0.0),
                     "platform" to product.platform,
+                    "image_url" to (product.imageUrl ?: ""),
+                    "width_cm" to (product.widthCm ?: 0.0),
+                    "height_cm" to (product.heightCm ?: 0.0),
+                    "depth_cm" to (product.depthCm ?: 0.0),
                 ),
             )
             try {
@@ -770,18 +774,18 @@ class SharedFlowViewModel : ViewModel() {
                         agentStatus = ar.status,
                         agentCurrentStep = ar.currentStep,
                         agentTotalSteps = ar.totalSteps,
-                        agentMessage = ar.message ?: "代理执行中...",
+                        agentMessage = ar.message ?: "正在执行以图搜同款...",
                     )
                 }.onFailure { e ->
                     _state.value = _state.value.copy(
                         agentStatus = "failed",
-                        agentMessage = e.message ?: "代理启动失败",
+                        agentMessage = e.message ?: "以图搜同款启动失败",
                     )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     agentStatus = "failed",
-                    agentMessage = e.message ?: "代理启动失败",
+                    agentMessage = e.message ?: "以图搜同款启动失败",
                 )
             }
         }
@@ -789,7 +793,7 @@ class SharedFlowViewModel : ViewModel() {
 
     fun confirmPurchase() {
         val taskId = _state.value.agentTaskId ?: return
-        _state.value = _state.value.copy(agentStatus = "running", agentMessage = "正在确认订单...")
+        _state.value = _state.value.copy(agentStatus = "running", agentMessage = "正在继续自动化检索...")
         viewModelScope.launch {
             try {
                 val confirmation = PurchaseConfirmation(taskId = taskId, confirmed = true)
@@ -797,18 +801,18 @@ class SharedFlowViewModel : ViewModel() {
                 if (r.isSuccessful && r.body() != null) {
                     _state.value = _state.value.copy(
                         agentStatus = "completed",
-                        agentMessage = "购买完成！",
+                        agentMessage = "已完成同款检索并返回候选结果！",
                     )
                 } else {
                     _state.value = _state.value.copy(
                         agentStatus = "failed",
-                        agentMessage = "确认失败: HTTP ${r.code()}",
+                        agentMessage = "继续自动化失败: HTTP ${r.code()}",
                     )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     agentStatus = "failed",
-                    agentMessage = e.message ?: "确认失败",
+                    agentMessage = e.message ?: "继续自动化失败",
                 )
             }
         }

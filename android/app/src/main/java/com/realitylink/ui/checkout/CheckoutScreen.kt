@@ -1,5 +1,9 @@
 package com.realitylink.ui.checkout
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,13 +37,14 @@ fun CheckoutScreen(
     state: FlowState,
     viewModel: SharedFlowViewModel,
 ) {
+    val context = LocalContext.current
     val product = state.selectedProduct
     var showConfirmDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("确认下单") },
+                title = { Text("以图搜同款") },
                 navigationIcon = {
                     IconButton(onClick = { viewModel.goBack() }) {
                         Icon(Icons.Default.ArrowBack, "返回")
@@ -141,7 +147,7 @@ fun CheckoutScreen(
 
             // Platform selection
             Text(
-                "选择购物平台",
+                "选择平台（自动以图搜同款）",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -161,6 +167,54 @@ fun CheckoutScreen(
                             { Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp)) }
                         } else null,
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val searchKeyword = product?.title?.takeIf { it.isNotBlank() }
+                ?: state.analysisSearchQuery.takeIf { it.isNotBlank() }
+                ?: state.searchQuery.takeIf { it.isNotBlank() }
+
+            if (searchKeyword != null) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "可直接唤起已安装平台并搜索：$searchKeyword",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.selectedPlatforms.forEach { platform ->
+                                OutlinedButton(
+                                    onClick = {
+                                        launchPlatformSearch(
+                                            platform = platform,
+                                            keyword = searchKeyword,
+                                            context = context,
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Text("打开${platformLabel(platform)}")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -246,7 +300,7 @@ fun CheckoutScreen(
                                 onClick = { showConfirmDialog = true },
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("确认购买")
+                                Text("继续自动化")
                             }
                         }
                     }
@@ -264,10 +318,10 @@ fun CheckoutScreen(
                         .height(52.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
-                    Icon(Icons.Default.ShoppingCart, contentDescription = null)
+                    Icon(Icons.Default.ImageSearch, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        if (state.agentStatus == "failed") "重新下单" else "一键购买",
+                        if (state.agentStatus == "failed") "重新执行以图搜" else "一键以图搜同款",
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -295,11 +349,12 @@ fun CheckoutScreen(
     if (showConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
-            title = { Text("确认购买") },
+            title = { Text("确认继续自动化") },
             text = {
                 Text(
-                    "确定要购买「${product?.title ?: ""}」吗？" +
-                            if (product?.priceCny != null) "\n价格: ¥${product.priceCny}" else "",
+                    "将使用当前商品图，在你勾选的平台自动执行以图搜同款。" +
+                        "\n商品：${product?.title ?: ""}" +
+                        if (product?.priceCny != null) "\n参考价: ¥${product.priceCny}" else "",
                 )
             },
             confirmButton = {
@@ -307,7 +362,7 @@ fun CheckoutScreen(
                     showConfirmDialog = false
                     viewModel.confirmPurchase()
                 }) {
-                    Text("确认")
+                    Text("开始")
                 }
             },
             dismissButton = {
@@ -325,4 +380,60 @@ private fun platformLabel(platform: String): String = when (platform.lowercase()
     "pdd" -> "拼多多"
     "google_shopping" -> "Google Shopping"
     else -> platform
+}
+
+private fun launchPlatformSearch(
+    platform: String,
+    keyword: String,
+    context: android.content.Context,
+) {
+    val encoded = Uri.encode(keyword)
+
+    val intents = when (platform.lowercase()) {
+        "taobao" -> listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("taobao://s.taobao.com?q=$encoded")).apply {
+                setPackage("com.taobao.taobao")
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://s.m.taobao.com/h5?q=$encoded")).apply {
+                setPackage("com.taobao.taobao")
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://s.taobao.com/search?q=$encoded")),
+        )
+
+        "jd" -> listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("openapp.jdmobile://virtual?params={\"des\":\"productList\",\"keyWord\":\"$encoded\"}")),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://so.m.jd.com/ware/search.action?keyword=$encoded")).apply {
+                setPackage("com.jingdong.app.mall")
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://so.m.jd.com/ware/search.action?keyword=$encoded")),
+        )
+
+        "pdd" -> listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("pinduoduo://com.xunmeng.pinduoduo/search_result.html?search_key=$encoded")),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://mobile.yangkeduo.com/search_result.html?search_key=$encoded")).apply {
+                setPackage("com.xunmeng.pinduoduo")
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://mobile.yangkeduo.com/search_result.html?search_key=$encoded")),
+        )
+
+        else -> listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.bing.com/search?q=$encoded")),
+        )
+    }
+
+    val launched = intents.any { intent ->
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    if (!launched) {
+        Toast.makeText(context, "未找到可用应用，已尝试网页回退", Toast.LENGTH_SHORT).show()
+    }
 }

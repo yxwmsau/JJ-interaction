@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Add more bottom inset than top inset to shift logo upward inside adaptive mask. -->
+    <item
+        android:top="10dp"
+        android:bottom="26dp"
+        android:left="14dp"
+        android:right="14dp"
+        android:gravity="center">
+        <bitmap
+            android:src="@drawable/image"
+            android:antialias="true"
+            android:filter="true"
+            android:dither="true"
+            android:gravity="center" />
+    </item>
+</layer-list>

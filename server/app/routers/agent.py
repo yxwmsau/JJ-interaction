@@ -16,7 +16,7 @@ router = APIRouter()
 
 class AgentTask(BaseModel):
     """Agent任务定义"""
-    task_type: str  # purchase / compare / search
+    task_type: str  # purchase / compare / search / image_search_similar
     product_name: str
     product_sku: Optional[str] = None
     target_apps: List[str] = ["taobao", "jd"]
@@ -73,6 +73,21 @@ async def execute_agent_task(task: AgentTask):
     # service = AgentService()
     # result = await service.execute(task)
 
+    if task.task_type == "image_search_similar":
+        return AgentResponse(
+            task_id="agent_task_001",
+            status="waiting_confirmation",
+            current_step=4,
+            total_steps=4,
+            steps=[
+                AgentStep(step_id=1, action="launch_app", target="taobao", status="completed"),
+                AgentStep(step_id=2, action="tap", target="image_search_entry", status="completed"),
+                AgentStep(step_id=3, action="upload", target="reference_image", status="completed"),
+                AgentStep(step_id=4, action="collect", target="similar_items", status="executing"),
+            ],
+            message="已完成以图搜同款，正在整理候选商品，确认后继续自动化流程。",
+        )
+
     return AgentResponse(
         task_id="agent_task_001",
         status="running",
@@ -125,8 +140,8 @@ async def confirm_purchase(confirmation: PurchaseConfirmation):
     # TODO: Continue payment flow
     return AgentResponse(
         task_id=confirmation.task_id,
-        status="waiting_biometric",
-        message="请在手机上完成生物识别验证",
+        status="completed",
+        message="自动化同款检索流程已完成，可选择候选商品继续下单。",
     )
 
 

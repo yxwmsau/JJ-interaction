@@ -184,8 +184,18 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
         } else {
             // Fallback to simple renderer for testing
             android.util.Log.i("ARGaussianView", "Native renderer unavailable, using SimplePlyRenderer for test.")
-            renderer.loadSimpleModel(plyPath)
+            renderer.loadSimpleModel(plyPath, renderer.targetMaxDimensionMeters)
         }
+    }
+
+    fun setExpectedPhysicalSizeCm(widthCm: Float?, heightCm: Float?, depthCm: Float?) {
+        val values = listOfNotNull(widthCm, heightCm, depthCm).filter { it > 0f }
+        val maxDimCm = values.maxOrNull() ?: return
+        renderer.targetMaxDimensionMeters = (maxDimCm / 100f).coerceIn(0.05f, 3.0f)
+        android.util.Log.i(
+            "ARGaussianView",
+            "Using expected physical size for AR scaling: w=$widthCm cm, h=$heightCm cm, d=$depthCm cm, max=${renderer.targetMaxDimensionMeters}m",
+        )
     }
 
     /**
@@ -331,6 +341,7 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     private val arConfigured = AtomicBoolean(false)
     private var anchor: Anchor? = null
     private var backgroundInitialized = false
+    var targetMaxDimensionMeters: Float? = null
     
     // 使用 Google 官方优化的 BackgroundRenderer
     internal val backgroundRenderer = BackgroundRenderer()
@@ -338,6 +349,7 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
     // Simple renderer for testing
     private val simplePlyRenderer = com.realitylink.ar.rendering.SimplePlyRenderer()
     private var pendingSimpleModelPath: String? = null
+    private var pendingSimpleModelTargetMeters: Float? = null
     private var simpleRendererInitialized = false
     
     /**
@@ -347,8 +359,9 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
         context = ctx
     }
 
-    fun loadSimpleModel(path: String) {
+    fun loadSimpleModel(path: String, targetMaxDimensionMeters: Float? = null) {
         pendingSimpleModelPath = path
+        pendingSimpleModelTargetMeters = targetMaxDimensionMeters
     }
     
     private data class TapEvent(val x: Float, val y: Float)
@@ -499,13 +512,22 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
         }
 
         // Get model pose matrix (prefer Anchor pose if available)
+        if (anchor == null && modelPose == null && camera.trackingState == TrackingState.TRACKING) {
+            modelPose = camera.displayOrientedPose.compose(Pose.makeTranslation(0f, -0.05f, -0.8f))
+            android.util.Log.i("ARGaussianRenderer", "Auto-placed model 0.8m ahead as fallback")
+        }
+
         val pose = anchor?.pose ?: modelPose
         pose?.toMatrix(modelMatrix, 0)
 
         // Init simple renderer if pending
         if (pendingSimpleModelPath != null && !simpleRendererInitialized && context != null) {
             try {
-                simplePlyRenderer.createOnGlThread(context!!, pendingSimpleModelPath!!)
+                simplePlyRenderer.createOnGlThread(
+                    context!!,
+                    pendingSimpleModelPath!!,
+                    pendingSimpleModelTargetMeters,
+                )
                 simpleRendererInitialized = true
                 android.util.Log.i("ARGaussianRenderer", "Initialized SimplePlyRenderer with ${pendingSimpleModelPath}")
             } catch (e: Exception) {

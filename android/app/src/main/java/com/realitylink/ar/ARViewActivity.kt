@@ -54,6 +54,13 @@ class ARViewActivity : ComponentActivity() {
             }
             val localModelPath = intent.getStringExtra(EXTRA_MODEL_LOCAL_PATH)
             val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+            val widthCm = intent.getFloatExtra(EXTRA_WIDTH_CM, -1f).takeIf { it > 0f }
+            val heightCm = intent.getFloatExtra(EXTRA_HEIGHT_CM, -1f).takeIf { it > 0f }
+            val depthCm = intent.getFloatExtra(EXTRA_DEPTH_CM, -1f).takeIf { it > 0f }
+
+            if (widthCm != null || heightCm != null || depthCm != null) {
+                setExpectedPhysicalSizeCm(widthCm, heightCm, depthCm)
+            }
 
             if (!localModelPath.isNullOrBlank() && File(localModelPath).exists()) {
                 loadGaussianModel(localModelPath)
@@ -260,6 +267,9 @@ class ARViewActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TASK_ID = "extra_task_id"
         const val EXTRA_MODEL_LOCAL_PATH = "extra_model_local_path"
+        const val EXTRA_WIDTH_CM = "extra_width_cm"
+        const val EXTRA_HEIGHT_CM = "extra_height_cm"
+        const val EXTRA_DEPTH_CM = "extra_depth_cm"
         const val REQUEST_CAMERA_PERMISSION = 1001
     }
 }

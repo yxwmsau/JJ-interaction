@@ -14,9 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.realitylink.ar.ARViewActivity
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
@@ -27,8 +30,19 @@ fun ARPreviewScreen(
     viewModel: SharedFlowViewModel,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val product = state.selectedProduct
     var arLaunched by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                arLaunched = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // AR launch area / placeholder
@@ -78,6 +92,15 @@ fun ARPreviewScreen(
                         val intent = Intent(context, ARViewActivity::class.java).apply {
                             putExtra(ARViewActivity.EXTRA_TASK_ID, state.reconstructionTaskId)
                             putExtra(ARViewActivity.EXTRA_MODEL_LOCAL_PATH, state.modelLocalPath)
+                            state.selectedProduct?.widthCm?.toFloat()?.let {
+                                putExtra(ARViewActivity.EXTRA_WIDTH_CM, it)
+                            }
+                            state.selectedProduct?.heightCm?.toFloat()?.let {
+                                putExtra(ARViewActivity.EXTRA_HEIGHT_CM, it)
+                            }
+                            state.selectedProduct?.depthCm?.toFloat()?.let {
+                                putExtra(ARViewActivity.EXTRA_DEPTH_CM, it)
+                            }
                         }
                         context.startActivity(intent)
                     },

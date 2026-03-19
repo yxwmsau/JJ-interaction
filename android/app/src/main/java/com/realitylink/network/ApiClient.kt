@@ -15,9 +15,9 @@ import java.util.concurrent.TimeUnit
 object ApiClient {
 
     // 云端服务地址 - 开发环境
-    // Android 模拟器访问宿主机必须使用 10.0.2.2。
-    // 若切换真机调试，再手动改成宿主机局域网 IP。
-    private const val BASE_URL = "http://10.0.2.2:38000/"
+    // 当前默认值用于真机调试（同一局域网）。
+    // 若切换到 Android 模拟器，请改回 10.0.2.2。
+    private const val BASE_URL = "http://172.20.10.2:38000/"
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY
