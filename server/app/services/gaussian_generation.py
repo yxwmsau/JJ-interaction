@@ -68,6 +68,7 @@ class GaussianGenerationService:
         multiview_images: List[bytes],
         task_id: str,
         view_indices: Optional[List[int]] = None,
+        source_view_indices: Optional[List[int]] = None,
         fancy_video: bool = False,
     ) -> Path:
         """调用 LGM-main/infer_from_views.py 从外部多视角图生成 ply。"""
@@ -97,24 +98,18 @@ class GaussianGenerationService:
             indices_arg,
             "--output_name",
             task_id,
-            "--alpha_crop",
-            "--alpha_crop_padding",
-            "0.12",
-            "--alpha_threshold",
-            "8",
-            "--unsharp_amount",
-            "80",
-            "--unsharp_radius",
-            "1.5",
-            "--unsharp_threshold",
-            "2",
             "--composite_mode",
-            "premul-gray",
-            "--background_gray",
-            "0.5",
+            "white",
         ]
         if fancy_video:
             cmd.append("--fancy_video")
+        if source_view_indices:
+            cmd.extend([
+                "--source_view_indices",
+                ",".join(str(i) for i in source_view_indices),
+                "--source_num_views",
+                "6",
+            ])
 
         logger.info(f"Running LGM infer_from_views (subprocess): cwd={lgm_root}")
         logger.debug("Command: " + " ".join(cmd))
@@ -176,6 +171,7 @@ class GaussianGenerationService:
         num_points: int = 100000,
         output_format: str = "ply",
         task_id: Optional[str] = None,
+        source_view_indices: Optional[List[int]] = None,
     ) -> bytes:
         """
         从多视角图像生成3D高斯模型
@@ -207,6 +203,7 @@ class GaussianGenerationService:
             multiview_images,
             task_id=effective_task_id,
             view_indices=indices,
+            source_view_indices=source_view_indices,
             fancy_video=False,
         )
         ply_data = ply_path.read_bytes()

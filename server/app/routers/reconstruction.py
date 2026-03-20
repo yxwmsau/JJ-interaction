@@ -18,6 +18,9 @@ import json
 import time
 from pathlib import Path
 from uuid import uuid4
+import numpy as np
+from PIL import Image
+from itertools import permutations
 
 from app.config import settings
 
@@ -40,6 +43,9 @@ def _build_phase3_extra() -> Dict[str, object]:
         "view_selector_enabled": settings.view_selector_enabled,
         "view_selector_num_output_views": settings.view_selector_num_output_views,
         "lgm_view_indices": settings.lgm_view_indices,
+        "lgm_use_source_anchor": settings.lgm_use_source_anchor,
+        "lgm_dynamic_slot_mapping": settings.lgm_dynamic_slot_mapping,
+        "lgm_dynamic_rays_from_selected_views": settings.lgm_dynamic_rays_from_selected_views,
     }
 
 
@@ -87,6 +93,144 @@ async def _remove_background_for_views(bg_service, views: List[bytes]) -> tuple[
             logger.warning(f"View background removal failed at idx={idx}, keep raw view: {exc}")
             cleaned.append(view_bytes)
     return cleaned, ok
+
+
+def _heuristic_embedding_from_image_bytes(image_bytes: bytes) -> np.ndarray:
+    img = Image.open(io.BytesIO(image_bytes)).convert("RGB").resize((128, 128), Image.Resampling.BILINEAR)
+    rgb = np.asarray(img, dtype=np.float32) / 255.0
+    hist_parts: list[np.ndarray] = []
+    for c in range(3):
+        hist, _ = np.histogram(rgb[..., c], bins=8, range=(0.0, 1.0), density=True)
+        hist_parts.append(hist.astype(np.float32))
+    feat = np.concatenate(hist_parts, axis=0)
+    norm = np.linalg.norm(feat) + 1e-6
+    return feat / norm
+
+
+def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.dot(a, b) / ((np.linalg.norm(a) * np.linalg.norm(b)) + 1e-6))
+
+
+def _map_generated_indices_to_lgm_slots(
+    source_image_bytes: bytes,
+    candidate_views: List[bytes],
+    selected_indices: List[int],
+) -> List[int]:
+    """Map dynamic selected views into stable LGM slot order.
+
+    slot0: most source-similar
+    slot2: least source-similar among remaining
+    slots1/3: fill with remaining by descending source-similarity
+    """
+
+    if len(selected_indices) <= 1:
+        return selected_indices
+
+    unique_indices = []
+    seen = set()
+    for idx in selected_indices:
+        if idx in seen:
+            continue
+        seen.add(idx)
+        unique_indices.append(idx)
+
+    src_emb = _heuristic_embedding_from_image_bytes(source_image_bytes)
+    view_emb = {idx: _heuristic_embedding_from_image_bytes(candidate_views[idx]) for idx in unique_indices}
+    sims = {idx: _cosine_similarity(src_emb, emb) for idx, emb in view_emb.items()}
+
+    slot0 = max(unique_indices, key=lambda i: sims[i])
+    remaining = [i for i in unique_indices if i != slot0]
+    if not remaining:
+        return [slot0]
+
+    slot2 = min(remaining, key=lambda i: sims[i])
+    remaining = [i for i in remaining if i != slot2]
+    remaining = sorted(remaining, key=lambda i: sims[i], reverse=True)
+
+    ordered = [slot0]
+    if remaining:
+        ordered.append(remaining.pop(0))
+    ordered.append(slot2)
+    ordered.extend(remaining)
+
+    return ordered[: len(unique_indices)]
+
+
+def _select_indices_for_fixed_lgm_slots(
+    selection: Dict[str, object],
+    total_views: int,
+    desired_count: int = 4,
+) -> tuple[List[int], float]:
+    """Pick and order view indices for fixed LGM rays (0/90/180/270).
+
+    The output order directly maps to fixed ray slots 0/90/180/270.
+    Returns (ordered_indices, slot_alignment_score).
+    """
+
+    if desired_count != 4 or total_views <= 0:
+        base = [int(i) for i in list(selection.get("selected_indices", []))[:desired_count]]
+        return base, 0.0
+
+    score_items = selection.get("scores") or []
+    score_map: Dict[int, float] = {}
+    passed: List[int] = []
+    for item in score_items:
+        try:
+            idx = int(item.get("index"))
+            score_map[idx] = float(item.get("total_score", 0.0))
+            if bool(item.get("passed_semantic", True)) and bool(item.get("passed_geometry", True)):
+                passed.append(idx)
+        except Exception:
+            continue
+
+    # Prefer strong candidates; if insufficient, backfill from selected indices then all scored indices.
+    selected = [int(i) for i in selection.get("selected_indices", [])]
+    candidates: List[int] = []
+    for i in passed:
+        if i not in candidates:
+            candidates.append(i)
+    for i in selected:
+        if i not in candidates:
+            candidates.append(i)
+    for i in sorted(score_map.keys()):
+        if i not in candidates:
+            candidates.append(i)
+
+    if len(candidates) < desired_count:
+        base = selected[:desired_count]
+        return base, 0.0
+
+    # Canonical fixed slots in degrees.
+    slot_angles = [0.0, 90.0, 180.0, 270.0]
+    step = 360.0 / float(total_views)
+
+    def angle_score(view_idx: int, slot_angle: float) -> float:
+        view_angle = float(view_idx % total_views) * step
+        d = abs(view_angle - slot_angle)
+        d = min(d, 360.0 - d)
+        # 1 at perfect match, 0 at 180-degree mismatch.
+        return max(0.0, 1.0 - d / 180.0)
+
+    best_perm: Optional[tuple[int, ...]] = None
+    best_obj = -1e12
+    best_align = 0.0
+
+    # Small candidate set in practice (usually 6), brute-force is stable and simple.
+    for perm in permutations(candidates, desired_count):
+        align_terms = [angle_score(perm[s], slot_angles[s]) for s in range(desired_count)]
+        align = float(sum(align_terms) / desired_count)
+        qual = float(sum(score_map.get(i, 0.0) for i in perm) / desired_count)
+        obj = 0.55 * qual + 0.45 * align
+        if obj > best_obj:
+            best_obj = obj
+            best_perm = perm
+            best_align = align
+
+    if best_perm is None:
+        base = selected[:desired_count]
+        return base, 0.0
+
+    return list(best_perm), best_align
 
 
 class ReconstructionConfig(BaseModel):
@@ -353,13 +497,15 @@ async def full_pipeline(
     base_seed = getattr(settings, "zero123_seed_base", None)
     early_stop_subset_score = float(getattr(settings, "zero123_early_stop_subset_score", 0.0))
     total_input_views = max(1, int(getattr(settings, "view_selector_num_output_views", 4)))
+    use_source_anchor = bool(getattr(settings, "lgm_use_source_anchor", False))
+    generated_target_count = max(0, total_input_views - (1 if use_source_anchor else 0))
 
     best_subset_score = float("-inf")
     best_round_index = -1
     best_round_seed = None
     best_mv_images = []
     best_selected_generated_indices = []
-    best_selected_images = [rgba_bytes]
+    best_selected_images = []
     best_selection = None
     round_summaries = []
 
@@ -383,17 +529,20 @@ async def full_pipeline(
         for idx, b in enumerate(mv_images):
             (round_dir / f"view_{idx:02d}.png").write_bytes(b)
 
-        generated_target = max(0, min(len(mv_images), total_input_views - 1))
+        generated_target = max(0, min(len(mv_images), generated_target_count))
         selected_generated_indices = list(range(generated_target))
-        selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+        if use_source_anchor:
+            selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+        else:
+            selected_images = [mv_images[idx] for idx in selected_generated_indices]
 
         if generated_target <= 0:
             selection = {
-                "mode": "source-only",
+                "mode": "no-generated-views",
                 "selected_indices": [],
                 "selected_count": 0,
                 "desired_count": 0,
-                "source_image_kept": True,
+                "source_image_kept": use_source_anchor,
                 "subset_score": 0.0,
                 "scores": [],
                 "semantic_backend": "none",
@@ -407,19 +556,25 @@ async def full_pipeline(
                     desired_count=generated_target,
                 )
                 selected_generated_indices = list(selection["selected_indices"])
-                selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+                if use_source_anchor:
+                    selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+                else:
+                    selected_images = [mv_images[idx] for idx in selected_generated_indices]
                 round_subset_score = float(selection.get("subset_score", -1e12))
             except Exception as exc:
                 if settings.view_selector_fail_open:
                     logger.warning(f"Round {round_idx}: view selection failed, fail-open enabled: {exc}")
                     selected_generated_indices = list(range(generated_target))
-                    selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+                    if use_source_anchor:
+                        selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+                    else:
+                        selected_images = [mv_images[idx] for idx in selected_generated_indices]
                     selection = {
                         "mode": "fail-open-exception",
                         "selected_indices": selected_generated_indices,
                         "selected_count": len(selected_generated_indices),
                         "desired_count": generated_target,
-                        "source_image_kept": True,
+                        "source_image_kept": use_source_anchor,
                         "subset_score": -1e12,
                         "scores": [],
                         "semantic_backend": "none",
@@ -434,27 +589,87 @@ async def full_pipeline(
                 "selected_indices": selected_generated_indices,
                 "selected_count": len(selected_generated_indices),
                 "desired_count": generated_target,
-                "source_image_kept": True,
+                "source_image_kept": use_source_anchor,
                 "subset_score": 0.0,
                 "scores": [],
                 "semantic_backend": "none",
             }
             round_subset_score = 0.0
 
-        selection["source_image_kept"] = True
-        selection["input_strategy"] = "source_anchor_plus_generated_selection"
+        # When using fixed LGM rays, re-select and order views by canonical slot angles.
+        # This keeps input slots aligned with 0/90/180/270 assumptions.
+        slot_alignment_score = 0.0
+        if (
+            (not use_source_anchor)
+            and (generated_target == 4)
+            and (not bool(getattr(settings, "lgm_dynamic_rays_from_selected_views", False)))
+            and len(mv_images) >= 4
+        ):
+            slot_indices, slot_alignment_score = _select_indices_for_fixed_lgm_slots(
+                selection,
+                total_views=len(mv_images),
+                desired_count=4,
+            )
+            if len(slot_indices) == 4 and slot_indices != selected_generated_indices:
+                logger.info(
+                    f"Round {round_idx}: fixed-ray slot selection "
+                    f"{selected_generated_indices} -> {slot_indices} (align={slot_alignment_score:.3f})"
+                )
+                selected_generated_indices = slot_indices
+                selection["selected_indices"] = slot_indices
+                selection["selected_count"] = len(slot_indices)
+
+            # Add a small tie-breaker so multi-round search prefers better slot alignment.
+            round_subset_score += 0.15 * float(slot_alignment_score)
+            selection["fixed_ray_slot_alignment"] = float(slot_alignment_score)
+
+        if (not use_source_anchor) and bool(getattr(settings, "lgm_dynamic_slot_mapping", True)):
+            remapped = _map_generated_indices_to_lgm_slots(
+                rgba_bytes,
+                mv_images,
+                selected_generated_indices,
+            )
+            if remapped != selected_generated_indices:
+                logger.info(
+                    f"Round {round_idx}: remapped generated view order for LGM slots "
+                    f"{selected_generated_indices} -> {remapped}"
+                )
+            selected_generated_indices = remapped
+
+        if use_source_anchor:
+            selected_images = [rgba_bytes] + [mv_images[idx] for idx in selected_generated_indices]
+        else:
+            selected_images = [mv_images[idx] for idx in selected_generated_indices]
+
+        selection["source_image_kept"] = use_source_anchor
+        selection["input_strategy"] = (
+            "source_anchor_plus_generated_selection"
+            if use_source_anchor
+            else "generated_only_selection"
+        )
         selection["selected_generated_indices"] = selected_generated_indices
-        selection["final_input_order"] = ["source"] + [f"generated:{idx}" for idx in selected_generated_indices]
+        if use_source_anchor:
+            selection["final_input_order"] = ["source"] + [f"generated:{idx}" for idx in selected_generated_indices]
+        else:
+            selection["final_input_order"] = [f"generated:{idx}" for idx in selected_generated_indices]
         selection["round_index"] = round_idx
         selection["round_seed"] = round_seed
+        selection["lgm_dynamic_rays_from_selected_views"] = bool(
+            (not use_source_anchor)
+            and getattr(settings, "lgm_dynamic_rays_from_selected_views", True)
+        )
+        if not use_source_anchor:
+            selection["lgm_rays_source_indices"] = selected_generated_indices
 
         round_summaries.append(
             {
                 "round_index": round_idx,
                 "round_seed": round_seed,
                 "subset_score": round_subset_score,
+                "fixed_ray_slot_alignment": float(slot_alignment_score),
                 "mode": selection.get("mode"),
                 "selected_generated_indices": selected_generated_indices,
+                "source_anchor_used": use_source_anchor,
                 "generated_views_background_removed": bool(
                     getattr(settings, "zero123_remove_background_for_views", True)
                 ),
@@ -493,28 +708,55 @@ async def full_pipeline(
 
     selected_dir = output_root / "selected_views"
     selected_dir.mkdir(parents=True, exist_ok=True)
-    (selected_dir / "selected_00_source.png").write_bytes(rgba_bytes)
-    for rank, original_idx in enumerate(best_selected_generated_indices, start=1):
-        (selected_dir / f"selected_{rank:02d}_from_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
+    if use_source_anchor:
+        (selected_dir / "selected_00_source.png").write_bytes(rgba_bytes)
+        for rank, original_idx in enumerate(best_selected_generated_indices, start=1):
+            (selected_dir / f"selected_{rank:02d}_from_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
+    else:
+        for rank, original_idx in enumerate(best_selected_generated_indices):
+            (selected_dir / f"selected_{rank:02d}_from_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
 
     input_views_dir = output_root / "lgm_input_views"
     input_views_dir.mkdir(parents=True, exist_ok=True)
-    (input_views_dir / "input_00_source.png").write_bytes(rgba_bytes)
-    for rank, original_idx in enumerate(best_selected_generated_indices, start=1):
-        (input_views_dir / f"input_{rank:02d}_generated_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
+    if use_source_anchor:
+        (input_views_dir / "input_00_source.png").write_bytes(rgba_bytes)
+        for rank, original_idx in enumerate(best_selected_generated_indices, start=1):
+            (input_views_dir / f"input_{rank:02d}_generated_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
+    else:
+        for rank, original_idx in enumerate(best_selected_generated_indices):
+            (input_views_dir / f"input_{rank:02d}_generated_{original_idx:02d}.png").write_bytes(best_mv_images[original_idx])
 
-    logger.info(
-        "Selected LGM input views: source, "
-        + ", ".join(str(idx) for idx in best_selected_generated_indices)
-        + (
-            f" (round={best_round_index}, seed={best_round_seed}, "
-            f"mode={best_selection['mode']}, backend={best_selection.get('semantic_backend', 'none')})"
+    if use_source_anchor:
+        logger.info(
+            "Selected LGM input views: source, "
+            + ", ".join(str(idx) for idx in best_selected_generated_indices)
+            + (
+                f" (round={best_round_index}, seed={best_round_seed}, "
+                f"mode={best_selection['mode']}, backend={best_selection.get('semantic_backend', 'none')})"
+            )
         )
-    )
+    else:
+        logger.info(
+            "Selected LGM input views (generated-only): "
+            + ", ".join(str(idx) for idx in best_selected_generated_indices)
+            + (
+                f" (round={best_round_index}, seed={best_round_seed}, "
+                f"mode={best_selection['mode']}, backend={best_selection.get('semantic_backend', 'none')})"
+            )
+        )
 
     # 3) Gaussian generation from multi-view images
     gs_service = get_gaussian_service()
-    await gs_service.generate_gaussians(best_selected_images, output_format="ply", task_id=task_id)
+    source_view_indices_for_rays: Optional[List[int]] = None
+    if (not use_source_anchor) and bool(getattr(settings, "lgm_dynamic_rays_from_selected_views", True)):
+        source_view_indices_for_rays = list(best_selected_generated_indices)
+
+    await gs_service.generate_gaussians(
+        best_selected_images,
+        output_format="ply",
+        task_id=task_id,
+        source_view_indices=source_view_indices_for_rays,
+    )
 
     # Save/refresh phase3 cache copy for fast reuse next time.
     try:

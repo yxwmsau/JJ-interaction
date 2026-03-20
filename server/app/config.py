@@ -213,7 +213,7 @@ class Settings(BaseSettings):
     zero123_num_inference_steps: int = 40
     zero123_guidance_scale: float = 4.0
     zero123_prompt: str = "high quality product photo"
-    # Multi-round sampling to reduce single-run randomness.
+    # Multi-round sampling helps stabilize selected views for fixed-slot LGM input.
     zero123_num_rounds: int = 3
     # Optional base seed for reproducibility; per-round seed = base_seed + round_index.
     zero123_seed_base: Optional[int] = None
@@ -225,8 +225,7 @@ class Settings(BaseSettings):
     zero123_crop_padding_ratio: float = 0.15
     # Final per-view size saved to disk / fed to LGM
     zero123_view_size: int = 256
-    # Remove background again on generated multi-views before selector/LGM.
-    # This helps suppress synthetic backgrounds from Zero123++ outputs.
+    # Re-enable generated-view background cleanup to reduce background leakage.
     zero123_remove_background_for_views: bool = True
 
     lgm_model: str = Field(default_factory=lambda: str(_DEFAULT_MODEL_BASE / "lgm"))
@@ -244,9 +243,16 @@ class Settings(BaseSettings):
     # Zero123++ 默认 6 视角，但 LGM 默认吃 4 视角；这里配置选取哪些索引喂给 LGM
     # 例如："0,1,2,3" 或 "0,2,3,5"
     lgm_view_indices: str = "0,1,2,3"
+    # Whether to prepend the source view as a fixed anchor input for LGM.
+    # For less viewpoint bias, keep this False and use generated-only selected views.
+    lgm_use_source_anchor: bool = False
+    # Disable slot remapping for baseline parity; keep incoming order fixed.
+    lgm_dynamic_slot_mapping: bool = False
+    # Disable dynamic rays for baseline parity; use default 0/90/180/270 rays.
+    lgm_dynamic_rays_from_selected_views: bool = False
 
     # ==================== View Arbitration ====================
-    # 在 Zero123++ 与 LGM 之间增加一层语义/几何仲裁，筛掉明显幻觉视图。
+    # Re-enable arbitration to avoid poor generated views entering LGM.
     view_selector_enabled: bool = True
     view_selector_fail_open: bool = True
     view_selector_num_output_views: int = 4

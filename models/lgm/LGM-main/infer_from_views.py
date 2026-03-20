@@ -13,6 +13,7 @@ from safetensors.torch import load_file
 
 from core.options import config_defaults, Options
 from core.models import LGM
+from core.utils import get_rays
 
 IMAGENET_DEFAULT_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_DEFAULT_STD = (0.229, 0.224, 0.225)
@@ -41,6 +42,44 @@ def _load_images_from_dir(views_dir: Path) -> list[Path]:
         seen.add(rp)
         unique.append(p)
     return unique
+
+
+def _build_dynamic_rays_embeddings(
+    model: LGM,
+    device: torch.device,
+    selected_source_indices: list[int],
+    source_num_views: int,
+    source_elevation: float,
+) -> torch.Tensor:
+    from kiui.cam import orbit_camera
+
+    if len(selected_source_indices) != 4:
+        raise ValueError(
+            f"dynamic rays expects exactly 4 selected source indices, got {selected_source_indices}"
+        )
+    if source_num_views <= 0:
+        raise ValueError(f"source_num_views must be > 0, got {source_num_views}")
+
+    step = 360.0 / float(source_num_views)
+    rays_embeddings: list[torch.Tensor] = []
+    for idx in selected_source_indices:
+        azimuth = float(idx % source_num_views) * step
+        pose = torch.from_numpy(orbit_camera(source_elevation, azimuth, radius=model.opt.cam_radius))
+        rays_o, rays_d = get_rays(
+            pose,
+            model.opt.input_size,
+            model.opt.input_size,
+            model.opt.fovy,
+        )
+        rays_plucker = torch.cat([torch.cross(rays_o, rays_d, dim=-1), rays_d], dim=-1)
+        rays_embeddings.append(rays_plucker)
+
+    return (
+        torch.stack(rays_embeddings, dim=0)
+        .permute(0, 3, 1, 2)
+        .contiguous()
+        .to(device)
+    )
 
 
 def _rgba_to_rgb_composited(
@@ -183,6 +222,23 @@ def main() -> None:
         default=0.5,
         help="background gray value for premul-gray mode (0..1)",
     )
+    parser.add_argument(
+        "--source_view_indices",
+        default="",
+        help="comma-separated original indices of selected views (e.g. 0,5,2,3) for dynamic rays",
+    )
+    parser.add_argument(
+        "--source_num_views",
+        type=int,
+        default=6,
+        help="original generated view count used by source_view_indices",
+    )
+    parser.add_argument(
+        "--source_elevation",
+        type=float,
+        default=0.0,
+        help="elevation degree for source view orbit used by dynamic rays",
+    )
     args = parser.parse_args()
 
     opt: Options = config_defaults[args.config]
@@ -201,7 +257,22 @@ def main() -> None:
     model = model.half().to(device)
     model.eval()
 
-    rays_embeddings = model.prepare_default_rays(device)
+    source_view_indices = _parse_indices(args.source_view_indices)
+    if source_view_indices:
+        rays_embeddings = _build_dynamic_rays_embeddings(
+            model,
+            device,
+            source_view_indices,
+            source_num_views=int(args.source_num_views),
+            source_elevation=float(args.source_elevation),
+        )
+        print(
+            f"[INFO] Using dynamic rays from source_view_indices={source_view_indices} "
+            f"(source_num_views={int(args.source_num_views)})"
+        )
+    else:
+        rays_embeddings = model.prepare_default_rays(device)
+        print("[INFO] Using default fixed rays (0/90/180/270)")
 
     # Projection matrix for rendering
     tan_half_fov = np.tan(0.5 * np.deg2rad(opt.fovy))

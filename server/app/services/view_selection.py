@@ -290,7 +290,13 @@ class ViewSelectionService:
         candidate_embeddings = embeddings[1:]
 
         source_mask_arr = await self._extract_mask(source_image_bytes)
-        source_depth_arr = await self._extract_depth(source_image_bytes)
+        try:
+            source_depth_arr = await self._extract_depth(source_image_bytes)
+            depth_fallback = False
+        except Exception as exc:
+            logger.warning(f"Depth extraction unavailable for source image, fallback to neutral depth: {exc}")
+            source_depth_arr = np.zeros_like(source_mask_arr, dtype=np.float32)
+            depth_fallback = True
         source_mask_stats = self._mask_stats(source_mask_arr)
         source_depth_stats = self._depth_stats(source_depth_arr, source_mask_arr)
 
@@ -298,7 +304,14 @@ class ViewSelectionService:
         depth_stats_list: list[DepthStats] = []
         for view_bytes in candidate_views:
             mask_arr = await self._extract_mask(view_bytes)
-            depth_arr = await self._extract_depth(view_bytes)
+            if depth_fallback:
+                depth_arr = np.zeros_like(mask_arr, dtype=np.float32)
+            else:
+                try:
+                    depth_arr = await self._extract_depth(view_bytes)
+                except Exception as exc:
+                    logger.warning(f"Depth extraction unavailable for a candidate view, fallback to neutral depth: {exc}")
+                    depth_arr = np.zeros_like(mask_arr, dtype=np.float32)
             mask_stats_list.append(self._mask_stats(mask_arr))
             depth_stats_list.append(self._depth_stats(depth_arr, mask_arr))
 
