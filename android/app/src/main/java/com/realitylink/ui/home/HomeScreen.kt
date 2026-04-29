@@ -36,6 +36,8 @@ import androidx.core.content.ContextCompat
 import com.realitylink.ui.FlowScreen
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
+import com.realitylink.ui.components.FeedbackPanel
+import com.realitylink.ui.components.FeedbackTone
 import com.realitylink.ui.components.LoadingOverlay
 import com.realitylink.ui.components.VoiceInputButton
 import java.io.File
@@ -51,6 +53,7 @@ fun HomeScreen(
     var voiceText by remember { mutableStateOf(state.voiceCommand) }
     var showTextInput by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
+    var voiceHint by remember { mutableStateOf<String?>(null) }
 
     val imageCapture = remember { ImageCapture.Builder().build() }
 
@@ -82,10 +85,12 @@ fun HomeScreen(
             recorder.start()
             mediaRecorder.value = recorder
             isListening = true
+            voiceHint = null
         } catch (_: Exception) {
             recorder.release()
             mediaRecorder.value = null
             isListening = false
+            voiceHint = "无法启动录音，请检查麦克风权限或确认当前没有其他应用占用。"
         }
     }
 
@@ -102,7 +107,15 @@ fun HomeScreen(
 
     val audioPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted -> if (granted) startRecording() },
+        onResult = { granted ->
+            if (granted) {
+                voiceHint = null
+                startRecording()
+            } else {
+                voiceHint = "未授予麦克风权限，你仍可改用文字输入后继续分析。"
+                showTextInput = true
+            }
+        },
     )
 
     fun toggleSpeech() {
@@ -121,7 +134,17 @@ fun HomeScreen(
     LaunchedEffect(state.voiceCommand) {
         if (!isListening && state.voiceCommand != voiceText) {
             voiceText = state.voiceCommand
+            voiceHint = null
         }
+    }
+
+    val captureEnabled = !state.analyzeLoading && !isListening && !state.isTranscribing
+    val inputModeLabel = if (showTextInput) "当前方式：文字补充" else "当前方式：语音优先"
+    val statusMessage = when {
+        isListening -> "正在收音，点击中间按钮结束录音后会自动转写。"
+        state.isTranscribing -> "语音正在转成文字，完成后可直接开始分析。"
+        voiceText.isNotBlank() -> "需求已记录，右侧按钮会拍照并进入商品推荐。"
+        else -> "还没有输入需求；直接分析也可以，系统会先按默认场景给出推荐。"
     }
 
     fun captureAndAnalyze() {
@@ -201,6 +224,13 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = { viewModel.goToHelp() }) {
+                Icon(
+                    Icons.Default.HelpOutline,
+                    contentDescription = "帮助中心",
+                    tint = Color.White,
+                )
+            }
             IconButton(onClick = { viewModel.goToHistory() }) {
                 Icon(
                     Icons.Default.History,
@@ -255,7 +285,137 @@ fun HomeScreen(
                 fontWeight = FontWeight.Medium,
             )
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = Color.White.copy(alpha = 0.14f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "三步完成推荐",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "1. 对准目标区域  2. 说出风格/预算  3. 点击右侧按钮拍照并分析",
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    )
+                    Text(
+                        text = "提示：如果现场不方便说话，可切换到文字输入；如果不输入需求，系统也会先给出默认推荐。",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.12f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = inputModeLabel,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = voiceHint ?: statusMessage,
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val reconstructionRunning = state.reconstructionStage in setOf(
+                "uploading",
+                "removing_bg",
+                "multiview",
+                "generating",
+                "downloading",
+            )
+            val reconstructionReady = state.reconstructionStage == "done" && state.selectedProduct != null
+            val agentNeedsAttention = state.agentStatus in setOf(
+                "running",
+                "waiting_confirmation",
+                "failed",
+                "completed",
+            )
+
+            AnimatedVisibility(visible = reconstructionRunning || reconstructionReady || agentNeedsAttention) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when {
+                        agentNeedsAttention -> {
+                            HomeTaskCard(
+                                title = when (state.agentStatus) {
+                                    "running" -> "同款检索正在后台执行"
+                                    "waiting_confirmation" -> "同款检索等待你的确认"
+                                    "failed" -> "同款检索上次未完成"
+                                    "completed" -> "同款检索已完成"
+                                    else -> "你有一个待处理任务"
+                                },
+                                summary = when (state.agentStatus) {
+                                    "running" -> "你可以先返回首页继续浏览，稍后再回到下单页查看进度。"
+                                    "waiting_confirmation" -> "系统已经停在确认点，只有你确认后才会继续自动化操作。"
+                                    "failed" -> "自动代理失败不会丢失当前商品，你仍可继续使用手动平台入口。"
+                                    "completed" -> "自动同款检索已经完成，你可以回到下单页继续处理结果。"
+                                    else -> ""
+                                },
+                                primaryLabel = "前往下单页",
+                                onPrimary = { viewModel.navigateTo(FlowScreen.Checkout) },
+                                secondaryLabel = "查看帮助",
+                                onSecondary = { viewModel.goToHelp() },
+                            )
+                        }
+
+                        reconstructionRunning -> {
+                            HomeTaskCard(
+                                title = "3D 建模正在后台进行",
+                                summary = "当前阶段：${stageMessageForHome(state.reconstructionStage)}。你可以先查看历史或帮助中心，稍后再回来。",
+                                primaryLabel = "继续查看",
+                                onPrimary = { viewModel.navigateTo(FlowScreen.Reconstruction) },
+                                secondaryLabel = "查看帮助",
+                                onSecondary = { viewModel.goToHelp() },
+                            )
+                        }
+
+                        reconstructionReady -> {
+                            HomeTaskCard(
+                                title = "3D 模型已经准备好",
+                                summary = if (state.reconstructionCacheHit) {
+                                    "这次命中了 Phase3 缓存，建议直接进入 AR 预览确认摆放效果。"
+                                } else {
+                                    "新的 3D 模型已生成完成，可以直接进入 AR 预览。"
+                                },
+                                primaryLabel = "进入 AR 预览",
+                                onPrimary = { viewModel.goToARPreview() },
+                                secondaryLabel = "查看帮助",
+                                onSecondary = { viewModel.goToHelp() },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
 
             // Voice command display / text input
             AnimatedVisibility(visible = voiceText.isNotBlank() || showTextInput) {
@@ -311,60 +471,85 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Keyboard toggle
-                IconButton(
-                    onClick = { showTextInput = !showTextInput },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(Color.White.copy(alpha = 0.15f), CircleShape),
-                ) {
-                    Icon(
-                        imageVector = if (showTextInput) Icons.Default.Mic else Icons.Default.Edit,
-                        contentDescription = "切换输入方式",
-                        tint = Color.White,
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = { showTextInput = !showTextInput },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.White.copy(alpha = 0.15f), CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = if (showTextInput) Icons.Default.Mic else Icons.Default.Edit,
+                            contentDescription = "切换输入方式",
+                            tint = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (showTextInput) "收起文本" else "文字输入",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
                     )
                 }
 
                 // Voice button (center, large)
-                VoiceInputButton(
-                    isListening = isListening,
-                    onClick = { toggleSpeech() },
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VoiceInputButton(
+                        isListening = isListening,
+                        onClick = { toggleSpeech() },
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (isListening) "结束录音" else "语音输入",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                    )
+                }
 
                 // Analyze button
-                IconButton(
-                    onClick = { captureAndAnalyze() },
-                    enabled = !state.analyzeLoading,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(
-                            if (!state.analyzeLoading) MaterialTheme.colorScheme.primary
-                            else Color.White.copy(alpha = 0.15f),
-                            CircleShape,
-                        ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Send,
-                        contentDescription = "开始分析",
-                        tint = Color.White,
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = { captureAndAnalyze() },
+                        enabled = captureEnabled,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(
+                                if (captureEnabled) MaterialTheme.colorScheme.primary
+                                else Color.White.copy(alpha = 0.15f),
+                                CircleShape,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Send,
+                            contentDescription = "开始分析",
+                            tint = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (state.analyzeLoading) "分析中" else "开始分析",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
                     )
                 }
             }
         }
 
-        // Error snackbar
+        // Error panel
         if (state.analyzeError != null) {
-            Snackbar(
+            FeedbackPanel(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(16.dp),
-                action = {
+                title = "分析失败",
+                message = state.analyzeError,
+                tone = FeedbackTone.Error,
+                actions = {
                     TextButton(onClick = { viewModel.analyzeScene(state.sceneImageBytes, voiceText) }) {
-                        Text("重试", color = Color.White)
+                        Text("重试")
                     }
                 },
-            ) {
-                Text(state.analyzeError)
-            }
+            )
         }
 
         // Loading overlay
@@ -372,4 +557,55 @@ fun HomeScreen(
             LoadingOverlay(message = "正在理解你的空间...")
         }
     }
+}
+
+@Composable
+private fun HomeTaskCard(
+    title: String,
+    summary: String,
+    primaryLabel: String,
+    onPrimary: () -> Unit,
+    secondaryLabel: String,
+    onSecondary: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.14f),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = summary,
+                color = Color.White.copy(alpha = 0.82f),
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onPrimary) {
+                    Text(primaryLabel)
+                }
+                TextButton(onClick = onSecondary) {
+                    Text(secondaryLabel, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+private fun stageMessageForHome(stage: String): String = when (stage) {
+    "uploading" -> "提交商品信息"
+    "removing_bg" -> "识别商品主体"
+    "multiview" -> "补全更多视角"
+    "generating" -> "生成 3D 模型"
+    "downloading" -> "整理模型文件"
+    else -> "处理中"
 }

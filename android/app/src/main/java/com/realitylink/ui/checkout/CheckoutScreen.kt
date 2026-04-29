@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,11 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
+import com.realitylink.ui.FlowScreen
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
+import com.realitylink.ui.components.FeedbackPanel
 import com.realitylink.ui.components.StepProgressBar
+import com.realitylink.ui.components.resolveAgentFeedback
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CheckoutScreen(
     state: FlowState,
@@ -40,6 +46,9 @@ fun CheckoutScreen(
     val context = LocalContext.current
     val product = state.selectedProduct
     var showConfirmDialog by remember { mutableStateOf(false) }
+    val originalProductUrl = product?.productUrl?.takeIf { it.isNotBlank() }
+    val selectedPlatformCount = state.selectedPlatforms.size
+    val agentFeedback = resolveAgentFeedback(state.agentStatus, state.agentMessage)
 
     Scaffold(
         topBar = {
@@ -47,7 +56,12 @@ fun CheckoutScreen(
                 title = { Text("以图搜同款") },
                 navigationIcon = {
                     IconButton(onClick = { viewModel.goBack() }) {
-                        Icon(Icons.Default.ArrowBack, "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { viewModel.goToHelp() }) {
+                        Icon(Icons.Default.HelpOutline, contentDescription = "帮助中心")
                     }
                 },
             )
@@ -66,6 +80,36 @@ fun CheckoutScreen(
             )
 
             Spacer(modifier = Modifier.height(8.dp))
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "最后一步：决定怎么买",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "你可以直接让代理自动执行以图搜同款，也可以手动打开平台作为兜底方案。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = "当前已选择 $selectedPlatformCount 个平台；系统会自动防止你取消最后一个平台。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Product summary card
             if (product != null) {
@@ -139,6 +183,19 @@ fun CheckoutScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+
+                        if (!originalProductUrl.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            TextButton(onClick = {
+                                openExternalUrl(
+                                    url = originalProductUrl,
+                                    context = context,
+                                    errorMessage = "无法打开原商品页",
+                                )
+                            }) {
+                                Text("打开原商品页复核参数")
+                            }
+                        }
                     }
                 }
             }
@@ -151,12 +208,18 @@ fun CheckoutScreen(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
+            Text(
+                "建议保留 2-3 个平台，方便对比价格与同款结果。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(modifier = Modifier.height(12.dp))
 
             val platforms = listOf("taobao" to "淘宝", "jd" to "京东", "pdd" to "拼多多")
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 platforms.forEach { (key, label) ->
                     FilterChip(
@@ -190,14 +253,20 @@ fun CheckoutScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "可直接唤起已安装平台并搜索：$searchKeyword",
+                            text = "手动兜底方式",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "如果自动代理失败，或你想自己判断结果，可直接唤起平台搜索：$searchKeyword",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             state.selectedPlatforms.forEach { platform ->
                                 OutlinedButton(
@@ -213,12 +282,67 @@ fun CheckoutScreen(
                                     Text("打开${platformLabel(platform)}")
                                 }
                             }
+
+                            if (!originalProductUrl.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        openExternalUrl(
+                                            url = originalProductUrl,
+                                            context = context,
+                                            errorMessage = "无法打开原商品页",
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Text("原商品页")
+                                }
+                            }
                         }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+
+            if (agentFeedback != null && state.agentStatus != "running") {
+                FeedbackPanel(
+                    title = agentFeedback.title,
+                    message = agentFeedback.message,
+                    tone = agentFeedback.tone,
+                    actions = {
+                        when (state.agentStatus) {
+                            "failed" -> {
+                                TextButton(onClick = { viewModel.executeAgent() }) {
+                                    Text("重新执行")
+                                }
+                                TextButton(onClick = { viewModel.goToHelp() }) {
+                                    Text("查看帮助")
+                                }
+                            }
+
+                            "waiting_confirmation" -> {
+                                TextButton(onClick = { showConfirmDialog = true }) {
+                                    Text("继续自动化")
+                                }
+                                TextButton(onClick = { viewModel.goToHelp() }) {
+                                    Text("查看帮助")
+                                }
+                            }
+
+                            "completed" -> {
+                                TextButton(onClick = { viewModel.resetFlow() }) {
+                                    Text("返回首页")
+                                }
+                                TextButton(onClick = { viewModel.goBack() }) {
+                                    Text("回到 AR")
+                                }
+                            }
+                        }
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
 
             // Agent execution status
             if (state.agentStatus != "idle") {
@@ -281,10 +405,22 @@ fun CheckoutScreen(
                             fontWeight = FontWeight.Medium,
                         )
 
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = agentStatusSupportingText(state.agentStatus),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
                         if (state.agentCurrentStep != null && state.agentTotalSteps != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                             LinearProgressIndicator(
-                                progress = state.agentCurrentStep.toFloat() / state.agentTotalSteps.toFloat(),
+                                progress = if (state.agentTotalSteps > 0) {
+                                    state.agentCurrentStep.toFloat() / state.agentTotalSteps.toFloat()
+                                } else {
+                                    0f
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
@@ -303,6 +439,27 @@ fun CheckoutScreen(
                                 Text("继续自动化")
                             }
                         }
+
+                        if (state.agentStatus in setOf("running", "waiting_confirmation")) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.navigateTo(FlowScreen.Home) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("返回首页，稍后处理")
+                                }
+                                FilledTonalButton(
+                                    onClick = { viewModel.goToHelp() },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("查看帮助")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -311,33 +468,61 @@ fun CheckoutScreen(
 
             // Main action
             if (state.agentStatus == "idle" || state.agentStatus == "failed") {
-                Button(
-                    onClick = { viewModel.executeAgent() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Default.ImageSearch, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (state.agentStatus == "failed") "重新执行以图搜" else "一键以图搜同款",
-                        fontWeight = FontWeight.Bold,
-                    )
+                    OutlinedButton(
+                        onClick = { viewModel.goBack() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Text("返回 AR")
+                    }
+                    Button(
+                        onClick = { viewModel.executeAgent() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(Icons.Default.ImageSearch, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (state.agentStatus == "failed") "重新执行以图搜" else "一键以图搜同款",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
             if (state.agentStatus == "completed") {
-                Button(
-                    onClick = { viewModel.resetFlow() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Default.Home, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("返回首页", fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = { viewModel.goBack() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Text("回到 AR 再确认")
+                    }
+                    Button(
+                        onClick = { viewModel.resetFlow() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(Icons.Default.Home, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("返回首页", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
@@ -374,12 +559,33 @@ fun CheckoutScreen(
     }
 }
 
+private fun agentStatusSupportingText(status: String): String = when (status) {
+    "idle" -> "代理尚未开始；你也可以直接使用上面的手动入口。"
+    "running" -> "系统正在多个平台执行同款检索，请保持当前页面。"
+    "waiting_confirmation" -> "系统已经停在确认点，只有你明确允许后才会继续。"
+    "completed" -> "自动检索已完成。你可以返回首页开始新一轮导购，或回到 AR 再确认效果。"
+    "failed" -> "自动检索失败不会影响当前商品信息；你仍可使用手动入口继续。"
+    else -> "系统正在处理中。"
+}
+
 private fun platformLabel(platform: String): String = when (platform.lowercase()) {
     "taobao" -> "淘宝"
     "jd" -> "京东"
     "pdd" -> "拼多多"
     "google_shopping" -> "Google Shopping"
     else -> platform
+}
+
+private fun openExternalUrl(
+    url: String,
+    context: android.content.Context,
+    errorMessage: String,
+) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: Exception) {
+        Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+    }
 }
 
 private fun launchPlatformSearch(
@@ -437,3 +643,4 @@ private fun launchPlatformSearch(
         Toast.makeText(context, "未找到可用应用，已尝试网页回退", Toast.LENGTH_SHORT).show()
     }
 }
+

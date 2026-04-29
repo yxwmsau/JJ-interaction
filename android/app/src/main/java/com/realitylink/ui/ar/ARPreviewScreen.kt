@@ -1,11 +1,20 @@
 package com.realitylink.ui.ar
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,11 +27,15 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.google.ar.core.ArCoreApk
 import com.realitylink.ar.ARViewActivity
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
+import com.realitylink.ui.components.FeedbackPanel
+import com.realitylink.ui.components.resolveArFeedback
 
 @Composable
 fun ARPreviewScreen(
@@ -33,11 +46,63 @@ fun ARPreviewScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val product = state.selectedProduct
     var arLaunched by remember { mutableStateOf(false) }
+    var arLaunchError by remember { mutableStateOf<String?>(null) }
+    var arReturnHint by remember { mutableStateOf<String?>(null) }
+    var arReadiness by remember { mutableStateOf(evaluateArReadiness(context)) }
+    val arFeedback = resolveArFeedback(arLaunchError, arReturnHint)
+    val modelOriginText = if (state.reconstructionCacheHit) {
+        "当前 AR 使用的是历史缓存模型，返回速度会更稳定。"
+    } else {
+        "当前 AR 使用的是刚生成的新模型，建议重点检查比例与摆放位置。"
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { arReadiness = evaluateArReadiness(context) },
+    )
+
+    fun launchArPreview() {
+        arReadiness = evaluateArReadiness(context)
+        if (!arReadiness.canLaunch) {
+            arLaunchError = arReadiness.detail
+            return
+        }
+        arLaunchError = null
+        arReturnHint = null
+        val intent = Intent(context, ARViewActivity::class.java).apply {
+            putExtra(ARViewActivity.EXTRA_TASK_ID, state.reconstructionTaskId)
+            putExtra(ARViewActivity.EXTRA_MODEL_LOCAL_PATH, state.modelLocalPath)
+            state.selectedProduct?.widthCm?.toFloat()?.let {
+                putExtra(ARViewActivity.EXTRA_WIDTH_CM, it)
+            }
+            state.selectedProduct?.heightCm?.toFloat()?.let {
+                putExtra(ARViewActivity.EXTRA_HEIGHT_CM, it)
+            }
+            state.selectedProduct?.depthCm?.toFloat()?.let {
+                putExtra(ARViewActivity.EXTRA_DEPTH_CM, it)
+            }
+        }
+
+        try {
+            arLaunched = true
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            arLaunched = false
+            arLaunchError = "当前设备无法启动 AR 预览，请确认使用支持 ARCore 的真机。"
+        } catch (_: Exception) {
+            arLaunched = false
+            arLaunchError = "AR 启动失败，你可以稍后重试，或先进入下单环节。"
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                arReadiness = evaluateArReadiness(context)
+            }
+            if (event == Lifecycle.Event.ON_RESUME && arLaunched) {
                 arLaunched = false
+                arReturnHint = "已从 AR 返回。你可以再次进入预览确认细节，或直接进入下单环节。"
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -85,25 +150,122 @@ fun ARPreviewScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
                 )
-                Spacer(modifier = Modifier.height(32.dp))
-                Button(
-                    onClick = {
-                        arLaunched = true
-                        val intent = Intent(context, ARViewActivity::class.java).apply {
-                            putExtra(ARViewActivity.EXTRA_TASK_ID, state.reconstructionTaskId)
-                            putExtra(ARViewActivity.EXTRA_MODEL_LOCAL_PATH, state.modelLocalPath)
-                            state.selectedProduct?.widthCm?.toFloat()?.let {
-                                putExtra(ARViewActivity.EXTRA_WIDTH_CM, it)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "开始前建议确认",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "1. 先看商品与地面的比例是否自然",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "2. 再看动线是否被遮挡，是否影响通行",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "3. 如果定位不稳，缓慢移动手机重新寻找平面",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = modelOriginText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "设备预检查：${arReadiness.headline}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = arReadiness.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (arReadiness.needsCameraPermission) {
+                                FilledTonalButton(onClick = {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }) {
+                                    Text("授予相机权限")
+                                }
+                            } else {
+                                TextButton(onClick = { arReadiness = evaluateArReadiness(context) }) {
+                                    Text("重新检测设备")
+                                }
                             }
-                            state.selectedProduct?.heightCm?.toFloat()?.let {
-                                putExtra(ARViewActivity.EXTRA_HEIGHT_CM, it)
-                            }
-                            state.selectedProduct?.depthCm?.toFloat()?.let {
-                                putExtra(ARViewActivity.EXTRA_DEPTH_CM, it)
+
+                            TextButton(onClick = { viewModel.goToHelp() }) {
+                                Text("查看帮助")
                             }
                         }
-                        context.startActivity(intent)
-                    },
+                    }
+                }
+
+                if (arFeedback != null) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    FeedbackPanel(
+                        title = arFeedback.title,
+                        message = arFeedback.message,
+                        tone = arFeedback.tone,
+                        actions = {
+                            if (!arLaunchError.isNullOrBlank()) {
+                                if (arReadiness.needsCameraPermission) {
+                                    TextButton(onClick = {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }) {
+                                        Text("授予权限")
+                                    }
+                                } else {
+                                    TextButton(onClick = { arReadiness = evaluateArReadiness(context) }) {
+                                        Text("重新检测")
+                                    }
+                                }
+                                TextButton(onClick = { viewModel.goToHelp() }) {
+                                    Text("查看帮助")
+                                }
+                            } else {
+                                TextButton(onClick = { launchArPreview() }) {
+                                    Text("再次进入")
+                                }
+                                TextButton(onClick = { viewModel.goToCheckout() }) {
+                                    Text("进入下单")
+                                }
+                            }
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(32.dp))
+                Button(
+                    onClick = { launchArPreview() },
+                    enabled = arReadiness.canLaunch,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -111,7 +273,25 @@ fun ARPreviewScreen(
                 ) {
                     Icon(Icons.Default.CameraAlt, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("启动 AR 相机", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (arReadiness.requiresInstallOrUpdate) "安装/更新 ARCore 后进入"
+                        else "启动 AR 相机",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                OutlinedButton(
+                    onClick = { viewModel.goToCheckout() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(Icons.Default.ShoppingCart, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("跳过 AR，直接进入下单")
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -161,6 +341,23 @@ fun ARPreviewScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                        val dimText = listOfNotNull(
+                            product.widthCm?.let { "宽 ${it.toInt()}cm" },
+                            product.depthCm?.let { "深 ${it.toInt()}cm" },
+                            product.heightCm?.let { "高 ${it.toInt()}cm" },
+                        ).joinToString("  ")
+                        if (dimText.isNotBlank()) {
+                            Text(
+                                text = dimText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = modelOriginText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
 
@@ -179,7 +376,7 @@ fun ARPreviewScreen(
                 ) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("换一个")
+                    Text("返回建模页")
                 }
                 Button(
                     onClick = { viewModel.goToCheckout() },
@@ -188,7 +385,23 @@ fun ARPreviewScreen(
                 ) {
                     Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("满意，去下单")
+                    Text("进入下单环节")
+                }
+            }
+
+            if (!product?.productUrl.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(product?.productUrl)))
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "无法打开原商品页", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("打开原商品页复核参数")
                 }
             }
         }
@@ -201,7 +414,80 @@ fun ARPreviewScreen(
                 .padding(8.dp)
                 .background(Color.Black.copy(alpha = 0.3f), CircleShape),
         ) {
-            Icon(Icons.Default.ArrowBack, "返回", tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
+        }
+
+        IconButton(
+            onClick = { viewModel.goToHelp() },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(8.dp)
+                .background(Color.Black.copy(alpha = 0.3f), CircleShape),
+        ) {
+            Icon(Icons.Default.HelpOutline, "帮助中心", tint = Color.White)
         }
     }
 }
+
+private data class ArReadiness(
+    val canLaunch: Boolean,
+    val requiresInstallOrUpdate: Boolean,
+    val needsCameraPermission: Boolean,
+    val headline: String,
+    val detail: String,
+)
+
+private fun evaluateArReadiness(context: Context): ArReadiness {
+    val hasCameraPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    if (!hasCameraPermission) {
+        return ArReadiness(
+            canLaunch = false,
+            requiresInstallOrUpdate = false,
+            needsCameraPermission = true,
+            headline = "缺少相机权限",
+            detail = "AR 预览依赖相机权限。请先授权，再重新检测或启动 AR。",
+        )
+    }
+
+    return when (ArCoreApk.getInstance().checkAvailability(context)) {
+        ArCoreApk.Availability.SUPPORTED_INSTALLED -> ArReadiness(
+            canLaunch = true,
+            requiresInstallOrUpdate = false,
+            needsCameraPermission = false,
+            headline = "设备已就绪",
+            detail = "当前设备支持 AR 预览，可以直接进入相机查看摆放效果。",
+        )
+
+        ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED,
+        ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD -> ArReadiness(
+            canLaunch = true,
+            requiresInstallOrUpdate = true,
+            needsCameraPermission = false,
+            headline = "需要安装或更新 ARCore",
+            detail = "点击启动后，系统会请求安装或更新 Google Play Services for AR。",
+        )
+
+        ArCoreApk.Availability.UNKNOWN_CHECKING,
+        ArCoreApk.Availability.UNKNOWN_TIMED_OUT -> ArReadiness(
+            canLaunch = false,
+            requiresInstallOrUpdate = false,
+            needsCameraPermission = false,
+            headline = "仍在检测设备能力",
+            detail = "请稍候重新检测；如果持续失败，建议直接查看帮助或跳过 AR。",
+        )
+
+        else -> ArReadiness(
+            canLaunch = false,
+            requiresInstallOrUpdate = false,
+            needsCameraPermission = false,
+            headline = "当前设备不支持 AR",
+            detail = "建议改用支持 ARCore 的真机；你也可以直接进入下单环节，不影响其余流程。",
+        )
+    }
+}
+

@@ -30,6 +30,7 @@ enum class FlowScreen {
     Profile,
     History,
     HistoryDetail,
+    Help,
     Legacy,
 }
 
@@ -57,6 +58,7 @@ data class UserHistoryRecord(
 
 data class FlowState(
     val currentScreen: FlowScreen = FlowScreen.Login,
+    val helpEntryScreen: FlowScreen? = null,
 
     // User auth
     val isLoggedIn: Boolean = false,
@@ -120,6 +122,7 @@ data class FlowState(
         if (this === other) return true
         if (other !is FlowState) return false
         return currentScreen == other.currentScreen &&
+            helpEntryScreen == other.helpEntryScreen &&
             isLoggedIn == other.isLoggedIn &&
             authToken == other.authToken &&
             userId == other.userId &&
@@ -222,11 +225,15 @@ class SharedFlowViewModel : ViewModel() {
     // ── Navigation ──────────────────────────────────────────────
 
     fun navigateTo(screen: FlowScreen) {
-        _state.value = _state.value.copy(currentScreen = screen)
+        _state.value = _state.value.copy(
+            currentScreen = screen,
+            helpEntryScreen = if (screen == FlowScreen.Help) _state.value.currentScreen else null,
+        )
     }
 
     fun goBack() {
-        val prev = when (_state.value.currentScreen) {
+        val current = _state.value
+        val prev = when (current.currentScreen) {
             FlowScreen.Login -> FlowScreen.Login
             FlowScreen.Products -> FlowScreen.Home
             FlowScreen.Reconstruction -> FlowScreen.Products
@@ -235,10 +242,14 @@ class SharedFlowViewModel : ViewModel() {
             FlowScreen.Profile -> FlowScreen.Home
             FlowScreen.History -> FlowScreen.Home
             FlowScreen.HistoryDetail -> FlowScreen.History
+            FlowScreen.Help -> current.helpEntryScreen ?: FlowScreen.Home
             FlowScreen.Legacy -> FlowScreen.Home
             FlowScreen.Home -> FlowScreen.Home
         }
-        _state.value = _state.value.copy(currentScreen = prev)
+        _state.value = current.copy(
+            currentScreen = prev,
+            helpEntryScreen = if (current.currentScreen == FlowScreen.Help) null else current.helpEntryScreen,
+        )
     }
 
     fun goToLogin() {
@@ -247,6 +258,10 @@ class SharedFlowViewModel : ViewModel() {
 
     fun goToProfile() {
         _state.value = _state.value.copy(currentScreen = FlowScreen.Profile)
+    }
+
+    fun goToHelp() {
+        navigateTo(FlowScreen.Help)
     }
 
     fun goToHistory() {
@@ -334,7 +349,10 @@ class SharedFlowViewModel : ViewModel() {
                 _state.value = _state.value.copy(authLoading = false, currentScreen = FlowScreen.Home)
                 loadHistory()
             }.onFailure { e ->
-                _state.value = _state.value.copy(authLoading = false, authError = e.message ?: "注册失败")
+                _state.value = _state.value.copy(
+                    authLoading = false,
+                    authError = mapUserFacingError(e, ErrorAction.Register, "注册失败"),
+                )
             }
         }
     }
@@ -350,7 +368,10 @@ class SharedFlowViewModel : ViewModel() {
                     loadHistory()
                 }
                 .onFailure { e ->
-                    _state.value = _state.value.copy(authLoading = false, authError = e.message ?: "登录失败")
+                    _state.value = _state.value.copy(
+                        authLoading = false,
+                        authError = mapUserFacingError(e, ErrorAction.Login, "登录失败"),
+                    )
                 }
         }
     }
@@ -389,7 +410,10 @@ class SharedFlowViewModel : ViewModel() {
                 applyAuthProfile(token, profile)
                 _state.value = _state.value.copy(authLoading = false)
             }.onFailure { e ->
-                _state.value = _state.value.copy(authLoading = false, authError = e.message ?: "资料更新失败")
+                _state.value = _state.value.copy(
+                    authLoading = false,
+                    authError = mapUserFacingError(e, ErrorAction.UpdateProfile, "资料更新失败"),
+                )
             }
         }
     }
@@ -417,7 +441,10 @@ class SharedFlowViewModel : ViewModel() {
                     )
                 }
                 .onFailure { e ->
-                    _state.value = _state.value.copy(historyLoading = false, historyError = e.message ?: "历史记录加载失败")
+                    _state.value = _state.value.copy(
+                        historyLoading = false,
+                        historyError = mapUserFacingError(e, ErrorAction.LoadHistory, "历史记录加载失败"),
+                    )
                 }
         }
     }
@@ -520,7 +547,7 @@ class SharedFlowViewModel : ViewModel() {
             }.onFailure { e ->
                 _state.value = _state.value.copy(
                     analyzeLoading = false,
-                    analyzeError = e.message ?: "分析失败",
+                    analyzeError = mapUserFacingError(e, ErrorAction.Analyze, "分析失败"),
                 )
             }
         }
@@ -600,7 +627,7 @@ class SharedFlowViewModel : ViewModel() {
             }.onFailure { e ->
                 _state.value = _state.value.copy(
                     searchLoading = false,
-                    searchError = e.message ?: "检索失败",
+                    searchError = mapUserFacingError(e, ErrorAction.Search, "检索失败"),
                 )
             }
         }
@@ -657,14 +684,14 @@ class SharedFlowViewModel : ViewModel() {
                 }.onFailure { e ->
                     _state.value = _state.value.copy(
                         reconstructionStage = "error",
-                        reconstructionError = e.message ?: "重构失败",
+                        reconstructionError = mapUserFacingError(e, ErrorAction.Reconstruction, "重构失败"),
                     )
                 }
             } catch (e: Exception) {
                 reconstructionProgressJob?.cancel()
                 _state.value = _state.value.copy(
                     reconstructionStage = "error",
-                    reconstructionError = e.message ?: "重构失败",
+                    reconstructionError = mapUserFacingError(e, ErrorAction.Reconstruction, "重构失败"),
                 )
             }
         }
@@ -762,11 +789,12 @@ class SharedFlowViewModel : ViewModel() {
                 ),
             )
             try {
-                val resp = AppContainer.repository.let { repo ->
-                    val api = com.realitylink.network.ApiClient.api
-                    val r = api.executeAgentTask(task)
-                    if (r.isSuccessful && r.body() != null) Result.success(r.body()!!)
-                    else Result.failure(IllegalStateException("HTTP ${r.code()}"))
+                val api = com.realitylink.network.ApiClient.api
+                val r = api.executeAgentTask(task)
+                val resp = if (r.isSuccessful && r.body() != null) {
+                    Result.success(r.body()!!)
+                } else {
+                    Result.failure(IllegalStateException("HTTP ${r.code()}"))
                 }
                 resp.onSuccess { ar ->
                     _state.value = _state.value.copy(
@@ -779,13 +807,13 @@ class SharedFlowViewModel : ViewModel() {
                 }.onFailure { e ->
                     _state.value = _state.value.copy(
                         agentStatus = "failed",
-                        agentMessage = e.message ?: "以图搜同款启动失败",
+                        agentMessage = mapUserFacingError(e, ErrorAction.ExecuteAgent, "以图搜同款启动失败"),
                     )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     agentStatus = "failed",
-                    agentMessage = e.message ?: "以图搜同款启动失败",
+                    agentMessage = mapUserFacingError(e, ErrorAction.ExecuteAgent, "以图搜同款启动失败"),
                 )
             }
         }
@@ -806,13 +834,17 @@ class SharedFlowViewModel : ViewModel() {
                 } else {
                     _state.value = _state.value.copy(
                         agentStatus = "failed",
-                        agentMessage = "继续自动化失败: HTTP ${r.code()}",
+                        agentMessage = mapUserFacingError(
+                            IllegalStateException("HTTP ${r.code()}"),
+                            ErrorAction.ContinueAgent,
+                            "继续自动化失败",
+                        ),
                     )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     agentStatus = "failed",
-                    agentMessage = e.message ?: "继续自动化失败",
+                    agentMessage = mapUserFacingError(e, ErrorAction.ContinueAgent, "继续自动化失败"),
                 )
             }
         }
@@ -902,4 +934,55 @@ private fun historyCandidateKey(candidate: CandidateProduct): String {
         candidate.heightCm?.toString().orEmpty(),
         candidate.depthCm?.toString().orEmpty(),
     ).joinToString("|")
+}
+
+private enum class ErrorAction(
+    val label: String,
+    val timeoutMessage: String,
+    val serverMessage: String,
+) {
+    Register("注册", "注册请求超时，请检查网络后重试。", "注册服务暂时不可用，请稍后再试。"),
+    Login("登录", "登录请求超时，请检查网络后重试。", "登录服务暂时不可用，请稍后再试。"),
+    UpdateProfile("资料更新", "资料更新请求超时，请检查网络后重试。", "资料更新服务暂时不可用，请稍后再试。"),
+    LoadHistory("历史记录加载", "历史记录加载超时，请检查网络后重试。", "历史记录服务暂时不可用，请稍后再试。"),
+    Analyze("场景分析", "场景分析超时，请检查网络后重试。", "场景分析服务暂时不可用，请稍后再试。"),
+    Search("商品检索", "商品检索超时，请检查网络后重试。", "商品检索服务暂时不可用，请稍后再试。"),
+    Reconstruction("3D 重构", "3D 重构超时，请稍后再试。", "3D 重构服务暂时不可用，请稍后再试。"),
+    ExecuteAgent("自动同款检索", "自动同款检索超时，请稍后再试或改用手动入口。", "自动同款检索服务暂时不可用，请稍后再试或改用手动入口。"),
+    ContinueAgent("继续自动化", "继续自动化超时，请稍后再试或改用手动入口。", "继续自动化服务暂时不可用，请稍后再试或改用手动入口。"),
+}
+
+private fun mapUserFacingError(
+    error: Throwable?,
+    action: ErrorAction,
+    fallback: String,
+): String {
+    val raw = error?.message?.trim().orEmpty()
+    val lower = raw.lowercase()
+
+    return when {
+        error is java.net.SocketTimeoutException || lower.contains("timeout") || lower.contains("timed out") || lower.contains("超时") -> {
+            action.timeoutMessage
+        }
+
+        error is java.io.IOException ||
+            lower.contains("unable to resolve host") ||
+            lower.contains("failed to connect") ||
+            lower.contains("connection") ||
+            lower.contains("network") -> {
+            "网络连接异常，暂时无法完成${action.label}，请检查网络后重试。"
+        }
+
+        lower.contains("401") -> "登录状态已失效，请重新登录后再试。"
+        lower.contains("403") -> "${action.label}权限受限，请稍后再试。"
+        lower.contains("404") -> "${action.label}所需服务暂不可用，请稍后再试。"
+        lower.contains("429") -> "${action.label}请求过于频繁，请稍后再试。"
+        lower.contains("500") || lower.contains("502") || lower.contains("503") || lower.contains("504") || lower.contains("server") -> {
+            action.serverMessage
+        }
+
+        lower.startsWith("http ") || lower.contains("http ") -> "${action.label}响应异常，请稍后再试。"
+        raw.isNotBlank() -> raw
+        else -> fallback
+    }
 }

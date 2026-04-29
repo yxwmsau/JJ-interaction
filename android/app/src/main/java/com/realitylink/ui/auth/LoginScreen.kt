@@ -35,6 +35,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
+import com.realitylink.ui.components.FeedbackPanel
+import com.realitylink.ui.components.FeedbackTone
 
 private val STYLE_OPTIONS = listOf("现代简约", "北欧", "轻奢", "原木", "工业")
 private val CATEGORY_OPTIONS = listOf("沙发", "落地灯", "茶几", "餐桌", "收纳柜")
@@ -244,12 +246,20 @@ fun LoginScreen(
 
         if (helperMessage.isNotBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = helperMessage, color = MaterialTheme.colorScheme.error)
+            FeedbackPanel(
+                title = "请先修正表单信息",
+                message = helperMessage,
+                tone = FeedbackTone.Error,
+            )
         }
 
         if (!state.authError.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
-            Text(text = state.authError ?: "", color = MaterialTheme.colorScheme.error)
+            FeedbackPanel(
+                title = if (isRegister) "注册失败" else "登录失败",
+                message = state.authError.orEmpty(),
+                tone = FeedbackTone.Error,
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))

@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
+import com.realitylink.ui.components.FeedbackPanel
+import com.realitylink.ui.components.FeedbackTone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,7 +45,7 @@ fun HistoryScreen(
                 title = { Text("历史记录") },
                 navigationIcon = {
                     IconButton(onClick = { viewModel.goBack() }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
                 actions = {
@@ -71,7 +75,17 @@ fun HistoryScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(state.historyError ?: "", color = MaterialTheme.colorScheme.error)
+                FeedbackPanel(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    title = "历史记录加载失败",
+                    message = state.historyError.orEmpty() + "\n你可以重新加载，已有历史不会丢失。",
+                    tone = FeedbackTone.Error,
+                    actions = {
+                        TextButton(onClick = { viewModel.loadHistory() }) {
+                            Text("重试")
+                        }
+                    },
+                )
             }
             return@Scaffold
         }
@@ -93,46 +107,76 @@ fun HistoryScreen(
                     TextButton(onClick = { viewModel.loadHistory() }) {
                         Text("重新加载")
                     }
+                    Button(onClick = { viewModel.goBack() }) {
+                        Text("回到首页")
+                    }
                 }
             }
             return@Scaffold
         }
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(state.historyRecords) { item ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { viewModel.openHistoryDetail(item) },
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = when (item.actionType) {
-                                "analyze" -> "场景分析"
-                                "search" -> "商品检索"
-                                else -> item.actionType
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(item.queryText, style = MaterialTheme.typography.bodyMedium)
-                        if (item.summary.isNotBlank()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "共 ${state.historyRecords.size} 条历史",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "点击任一记录可查看候选图、商品页链接，并快速判断 3D 模型能否直接复用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(state.historyRecords) { item ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.openHistoryDetail(item) },
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = item.summary,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = when (item.actionType) {
+                                    "analyze" -> "场景分析"
+                                    "search" -> "商品检索"
+                                    else -> item.actionType
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(item.queryText, style = MaterialTheme.typography.bodyMedium)
+                            if (item.summary.isNotBlank()) {
+                                Text(
+                                    text = item.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "点按可查看详情并继续流程",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = item.createdAt,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(
-                            text = item.createdAt,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }

@@ -15,6 +15,7 @@ import com.realitylink.ui.auth.LoginScreen
 import com.realitylink.ui.checkout.CheckoutScreen
 import com.realitylink.ui.history.HistoryDetailScreen
 import com.realitylink.ui.history.HistoryScreen
+import com.realitylink.ui.help.HelpCenterScreen
 import com.realitylink.ui.home.HomeScreen
 import com.realitylink.ui.legacy.LegacyTestScreen
 import com.realitylink.ui.profile.ProfileScreen
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
                     FlowScreen.Profile -> ProfileScreen(state = state, viewModel = viewModel)
                     FlowScreen.History -> HistoryScreen(state = state, viewModel = viewModel)
                     FlowScreen.HistoryDetail -> HistoryDetailScreen(state = state, viewModel = viewModel)
+                    FlowScreen.Help -> HelpCenterScreen(state = state, viewModel = viewModel)
                     FlowScreen.Legacy -> LegacyTestScreen(onBack = { viewModel.goBack() })
                 }
             }

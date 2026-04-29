@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,9 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.realitylink.ui.components.FeedbackPanel
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
 import com.realitylink.ui.components.ProductCard
+import com.realitylink.ui.components.resolveSearchFeedback
 import com.realitylink.ui.components.StepProgressBar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -27,7 +30,7 @@ fun ProductListScreen(
     viewModel: SharedFlowViewModel,
 ) {
     var showSearch by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf(state.searchQuery) }
+    var searchText by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
     var showAnalysisDetails by remember { mutableStateOf(false) }
     val hasAnalysisDetails =
         state.sceneSummary.isNotBlank() ||
@@ -35,6 +38,9 @@ fun ProductListScreen(
             state.lightingSummary.isNotBlank() ||
             state.reasoningBrief.isNotBlank() ||
             state.followUpQuestions.isNotEmpty()
+    val recommendedQuery = state.analysisSearchQuery.takeIf { it.isNotBlank() }
+    val retryQuery = searchText.ifBlank { recommendedQuery ?: state.searchQuery }
+    val searchFeedback = state.searchError?.let(::resolveSearchFeedback)
 
     Scaffold(
         topBar = {
@@ -42,7 +48,7 @@ fun ProductListScreen(
                 title = { Text("智能推荐") },
                 navigationIcon = {
                     IconButton(onClick = { viewModel.goBack() }) {
-                        Icon(Icons.Default.ArrowBack, "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 },
                 actions = {
@@ -66,6 +72,42 @@ fun ProductListScreen(
                 currentStep = 1,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
+
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "下一步：先选商品，再自动进入 3D 建模",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "如果结果不理想，不需要重新拍摄，直接修改检索词即可继续筛选。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (recommendedQuery != null) {
+                        AssistChip(
+                            onClick = {
+                                searchText = recommendedQuery
+                                viewModel.updateSearchQuery(recommendedQuery)
+                                showSearch = true
+                            },
+                            label = { Text("使用推荐词：$recommendedQuery") },
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Style badge
             if (state.styleDetected.isNotBlank()) {
@@ -95,6 +137,18 @@ fun ProductListScreen(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            AnimatedVisibility(visible = state.searchLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                )
+            }
+
+            if (state.searchLoading) {
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
@@ -223,12 +277,28 @@ fun ProductListScreen(
             }
 
             // Error
-            if (state.searchError != null) {
-                Text(
-                    text = state.searchError,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    fontSize = 13.sp,
+            if (searchFeedback != null) {
+                FeedbackPanel(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
+                    title = searchFeedback.title,
+                    message = searchFeedback.message,
+                    tone = searchFeedback.tone,
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                if (retryQuery.isNotBlank()) {
+                                    viewModel.searchProducts(retryQuery)
+                                }
+                            },
+                        ) {
+                            Text("按当前词重试")
+                        }
+                        TextButton(onClick = { showSearch = true }) {
+                            Text("修改关键词")
+                        }
+                    },
                 )
             }
 
@@ -255,14 +325,32 @@ fun ProductListScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "你可以直接沿用推荐词，或者手动修改关键词继续检索。",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (recommendedQuery != null) {
+                            Button(
+                                onClick = {
+                                    searchText = recommendedQuery
+                                    viewModel.updateSearchQuery(recommendedQuery)
+                                    viewModel.searchProducts(recommendedQuery)
+                                },
+                            ) {
+                                Text("用推荐词重试")
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
                         TextButton(onClick = { showSearch = true }) {
-                            Text("换个关键词试试")
+                            Text("修改关键词")
                         }
                     }
                 }
             } else {
                 Text(
-                    text = "为你找到 ${state.candidates.size} 个商品",
+                    text = "为你找到 ${state.candidates.size} 个商品，任选一项即可进入 3D 建模",
                     modifier = Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,8 +23,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
+import com.realitylink.ui.FlowScreen
 import com.realitylink.ui.FlowState
 import com.realitylink.ui.SharedFlowViewModel
+import com.realitylink.ui.components.FeedbackPanel
+import com.realitylink.ui.components.FeedbackTone
 import com.realitylink.ui.components.StepProgressBar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -34,6 +38,13 @@ fun ReconstructionScreen(
 ) {
     val context = LocalContext.current
     val product = state.selectedProduct
+    val reconstructionRunning = state.reconstructionStage in setOf(
+        "uploading",
+        "removing_bg",
+        "multiview",
+        "generating",
+        "downloading",
+    )
 
     LaunchedEffect(Unit) {
         if (state.reconstructionStage == "idle" && product != null) {
@@ -47,7 +58,12 @@ fun ReconstructionScreen(
                 title = { Text("3D 重构") },
                 navigationIcon = {
                     IconButton(onClick = { viewModel.goBack() }) {
-                        Icon(Icons.Default.ArrowBack, "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { viewModel.goToHelp() }) {
+                        Icon(Icons.Default.HelpOutline, contentDescription = "帮助中心")
                     }
                 },
             )
@@ -117,6 +133,25 @@ fun ReconstructionScreen(
                                     fontSize = 14.sp,
                                 )
                             }
+                            val dimSummary = listOfNotNull(
+                                product.widthCm?.let { "宽 ${it.toInt()}cm" },
+                                product.depthCm?.let { "深 ${it.toInt()}cm" },
+                                product.heightCm?.let { "高 ${it.toInt()}cm" },
+                            ).joinToString("  ")
+                            if (dimSummary.isNotBlank()) {
+                                Text(
+                                    text = dimSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (product.platform.isNotBlank()) {
+                                Text(
+                                    text = "来源：${product.platform}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -140,6 +175,46 @@ fun ReconstructionScreen(
                 textAlign = TextAlign.Center,
             )
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            ) {
+                Text(
+                    text = stageSupportingMessage(
+                        stage = state.reconstructionStage,
+                        cacheHit = state.reconstructionCacheHit,
+                    ),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            if (reconstructionRunning) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { viewModel.navigateTo(FlowScreen.Home) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("返回首页，后台继续")
+                    }
+                    FilledTonalButton(
+                        onClick = { viewModel.goToHelp() },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("查看帮助")
+                    }
+                }
+            }
+
             if (state.reconstructionStage == "done" && state.reconstructionCacheHit) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -152,15 +227,25 @@ fun ReconstructionScreen(
 
             if (state.reconstructionError != null) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = state.reconstructionError,
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
+                FeedbackPanel(
+                    title = "重构失败",
+                    message = state.reconstructionError,
+                    tone = FeedbackTone.Error,
                 )
                 Spacer(modifier = Modifier.height(16.dp))
-                Button(onClick = { viewModel.startReconstruction(context) }) {
-                    Text("重试")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = { viewModel.goBack() },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("返回候选")
+                    }
+                    Button(
+                        onClick = { viewModel.startReconstruction(context) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("重试")
+                    }
                 }
             }
 
@@ -168,16 +253,30 @@ fun ReconstructionScreen(
 
             // Bottom action
             if (state.reconstructionStage == "done") {
-                Button(
-                    onClick = { viewModel.goToARPreview() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Default.ViewInAr, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("进入 AR 预览", fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = { viewModel.goBack() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Text("看其他候选")
+                    }
+                    Button(
+                        onClick = { viewModel.goToARPreview() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(Icons.Default.ViewInAr, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("进入 AR 预览", fontWeight = FontWeight.Bold)
+                    }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
             }
@@ -240,7 +339,7 @@ private fun PipelineProgress(stage: String, progress: Float) {
         Spacer(modifier = Modifier.height(24.dp))
 
         // Step indicators
-        steps.forEachIndexed { index, (key, label) ->
+        steps.forEachIndexed { index, (_, label) ->
             val isComplete = index < currentIndex
             val isCurrent = index == currentIndex
             val color = when {
@@ -300,13 +399,29 @@ private fun PipelineProgress(stage: String, progress: Float) {
 }
 
 private fun stageMessage(stage: String): String = when (stage) {
-    "idle" -> "准备开始重构..."
-    "uploading" -> "正在上传图片..."
-    "removing_bg" -> "BiRefNet 正在去除背景..."
-    "multiview" -> "Zero123++ 正在生成多视角..."
-    "generating" -> "LGM 正在生成3D模型..."
-    "downloading" -> "正在下载模型文件..."
-    "done" -> "3D模型就绪！"
+    "idle" -> "正在准备建模任务"
+    "uploading" -> "正在提交商品信息"
+    "removing_bg" -> "正在识别商品主体"
+    "multiview" -> "正在补全更多视角"
+    "generating" -> "正在生成可预览的 3D 模型"
+    "downloading" -> "正在整理模型文件"
+    "done" -> "3D 模型已准备完成"
     "error" -> "重构失败"
     else -> "处理中..."
+}
+
+private fun stageSupportingMessage(stage: String, cacheHit: Boolean): String = when (stage) {
+    "idle" -> "系统会自动拉取商品主图和尺寸数据，准备开始重建。"
+    "uploading" -> "正在把商品图和尺寸发送到服务端，这一步通常很快完成。"
+    "removing_bg" -> "BiRefNet 正在分离商品主体与背景，能减少后续建模误差。"
+    "multiview" -> "Zero123++ 正在推断更多观察角度，方便生成更稳定的 3D 结果。"
+    "generating" -> "LGM 正在生成最终模型。通常需要 20~60 秒，命中缓存会更快。"
+    "downloading" -> "模型已生成，正在整理为可预览文件。"
+    "done" -> if (cacheHit) {
+        "这次直接复用了历史 Phase3 缓存，无需再次执行完整建模。下一步可进入 AR 预览确认摆放效果。"
+    } else {
+        "模型已经就绪。下一步可进入 AR 预览，在真实空间中确认尺寸和位置。"
+    }
+    "error" -> "你可以直接重试；如果仍失败，建议返回候选列表换一张主图更清晰的商品。"
+    else -> "请保持网络稳定，系统会自动继续当前步骤。"
 }

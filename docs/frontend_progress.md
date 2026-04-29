@@ -1,184 +1,158 @@
-# RealityLink 新前端实现进度
+# RealityLink 前端实现进度
 
-## 已完成的文件
+更新时间：2026-04-29
 
-### 主题层（全部完成 ✅）
-- `ui/theme/Color.kt` — 已更新，新品牌色：蓝紫渐变系（`RLPrimary = #6C63FF`）+ 完整色板
-- `ui/theme/Type.kt` — 已更新，完整字级体系（displayLarge → labelSmall）
-- `ui/theme/Theme.kt` — 已更新，LightColorScheme 使用新色板所有 token
+## 当前状态
 
-### 核心共享 ViewModel（完成 ✅）
-- `ui/SharedFlowViewModel.kt` — **核心文件**，包含：
-  - `FlowScreen` 枚举（Home / Products / Reconstruction / ARPreview / Checkout / Legacy）
-  - `CandidateProduct` 数据类
-  - `FlowState` 统一状态（贯穿全部5步）
-  - `SharedFlowViewModel`：analyzeScene / searchProducts / selectProduct / startReconstruction / goToARPreview / goToCheckout / executeAgent / confirmPurchase / resetFlow
+Android 主流程已经完成从登录到历史复用的闭环，并在最近三轮优化中补齐了以下高价值能力：
+
+- 应用内帮助中心与 FAQ
+- AR 预览前的设备与权限预检查
+- 长任务“返回首页，后台继续”的回路
+- 历史候选图与 Phase3 缓存复用
+- 商品页 URL 回跳与下单页自动/手动双路径
+- 多页面统一反馈组件 `FeedbackPanel`
+
+当前版本已经不是“单页演示原型”，而是具备明确状态反馈、可回退路径、帮助入口和历史资产复用能力的比赛展示版前端。
+
+## 已完成模块
+
+### 核心路由与状态（完成 ✅）
+
+- [android/app/src/main/java/com/realitylink/MainActivity.kt](android/app/src/main/java/com/realitylink/MainActivity.kt)
+  - 已使用 `when(state.currentScreen)` 驱动主流程路由
+  - 已接入登录、首页、推荐、重构、AR、下单、资料、历史、历史详情、帮助中心、Legacy 页面
+  - 已启用返回键控制与启动时会话初始化
+
+- [android/app/src/main/java/com/realitylink/ui/SharedFlowViewModel.kt](android/app/src/main/java/com/realitylink/ui/SharedFlowViewModel.kt)
+  - 已扩展 `FlowScreen.Help`
+  - 已支持帮助中心返回原入口页
+  - 已统一承载登录、历史、分析、检索、建模、AR、下单等状态
 
 ### 可复用组件（完成 ✅）
-- `ui/components/StepProgressBar.kt` — 5步进度条，当前步高亮
-- `ui/components/ProductCard.kt` — 商品卡片（图、价格、平台徽章、尺寸）
-- `ui/components/LoadingOverlay.kt` — 脉冲动画加载遮罩
-- `ui/components/VoiceInputButton.kt` — 麦克风按钮（带录音动画）
 
-### Step 1 — HomeScreen（完成 ✅）
-- `ui/home/HomeScreen.kt`
-  - 全屏 CameraX 相机预览背景
-  - 底部浮层：语音按钮 + 文字输入 + 发送按钮
-  - 拍照 → 调用 `/api/v1/retrieval/analyze` → 导航到 Products
-  - 右上角 ⚙️ 进入 Legacy 测试界面入口
+- [android/app/src/main/java/com/realitylink/ui/components/StepProgressBar.kt](android/app/src/main/java/com/realitylink/ui/components/StepProgressBar.kt)
+- [android/app/src/main/java/com/realitylink/ui/components/ProductCard.kt](android/app/src/main/java/com/realitylink/ui/components/ProductCard.kt)
+- [android/app/src/main/java/com/realitylink/ui/components/LoadingOverlay.kt](android/app/src/main/java/com/realitylink/ui/components/LoadingOverlay.kt)
+- [android/app/src/main/java/com/realitylink/ui/components/VoiceInputButton.kt](android/app/src/main/java/com/realitylink/ui/components/VoiceInputButton.kt)
+- [android/app/src/main/java/com/realitylink/ui/components/FeedbackPanel.kt](android/app/src/main/java/com/realitylink/ui/components/FeedbackPanel.kt)
+  - 新增统一反馈组件，用于承载“标题 + 原因 + 恢复动作”结构
 
-### Step 2 — ProductListScreen（完成 ✅）
-- `ui/products/ProductListScreen.kt`
-  - 顶部显示 VLM 识别风格
-  - 商品列表（LazyColumn + ProductCard）
-  - 可展开搜索栏调用 `/api/v1/retrieval/search`
-  - 点击"AR预览"按钮 → selectProduct → 跳转 Reconstruction
+### 首页与意图采集（完成 ✅）
 
-### Step 3 — ReconstructionScreen（完成 ✅）
-- `ui/reconstruction/ReconstructionScreen.kt`
-  - 进入时自动触发 `startReconstruction()`
-  - 环形进度条 + 百分比
-  - 三步指示器（去背 / 多视角 / 3D建模）
-  - 完成后显示"进入 AR 预览"按钮
+- [android/app/src/main/java/com/realitylink/ui/home/HomeScreen.kt](android/app/src/main/java/com/realitylink/ui/home/HomeScreen.kt)
+  - CameraX 背景预览
+  - 语音/文字双输入模式
+  - 三步引导、输入状态说明、权限拒绝降级提示
+  - 后台任务卡，可继续查看建模或同款检索进度
+  - 帮助中心、历史、资料、Legacy 入口
 
-### Step 4 — ARPreviewScreen（完成 ✅）
-- `ui/ar/ARPreviewScreen.kt`
-  - 启动 `ARViewActivity`（已有的 ARCore 底层）
-  - 底部浮层：商品信息 + "换一个" / "满意，去下单"
+### 商品推荐（完成 ✅）
 
-### Step 5 — CheckoutScreen（完成 ✅）
-- `ui/checkout/CheckoutScreen.kt`
-  - 商品摘要卡片（图、价格、尺寸、来源）
-  - 平台选择 FilterChip（淘宝/京东/拼多多）
-  - 调用 `/api/v1/agent/execute` + 步骤进度显示
-  - 购买确认 AlertDialog → `/api/v1/agent/confirm`
-  - 完成后"返回首页"
+- [android/app/src/main/java/com/realitylink/ui/products/ProductListScreen.kt](android/app/src/main/java/com/realitylink/ui/products/ProductListScreen.kt)
+  - 推荐词回填
+  - 搜索栏与商品列表
+  - 分析结果详情展开
+  - 空结果兜底与搜索失败恢复动作
 
----
+### 3D 重构（完成 ✅）
 
-## 尚未完成的文件（需在新对话中继续）
+- [android/app/src/main/java/com/realitylink/ui/reconstruction/ReconstructionScreen.kt](android/app/src/main/java/com/realitylink/ui/reconstruction/ReconstructionScreen.kt)
+  - 自动启动建模
+  - 分阶段进度与解释
+  - 失败恢复与返回候选列表
+  - 返回首页、后台继续
+  - 帮助中心入口
 
-### 1. `ui/legacy/LegacyTestScreen.kt` ❌
+### AR 预览（完成 ✅）
 
-将原 `MainActivity.kt` 中的四个测试界面迁移到这个单独文件：
+- [android/app/src/main/java/com/realitylink/ui/ar/ARPreviewScreen.kt](android/app/src/main/java/com/realitylink/ui/ar/ARPreviewScreen.kt)
+  - AR 启动前设备就绪检查
+  - 相机权限补救入口
+  - 返回提示、原商品页复核、跳过 AR 直达下单
+  - 帮助中心入口
 
-- `IntentPerceptionScreen`（Phase 1 测试）
-- `ThreeDReconstructionScreen`（Phase 2 测试，含 `ReconstructionStepCard`、`StatusDot`）
-- `ARRenderingScreen`（Phase 3 测试）
-- `AgentExecutionScreen`（Phase 4 测试，含 `AgentStepItem`）
-- 顶部加一个返回旧测试首页的导航
+### 以图搜同款 / 下单（完成 ✅）
 
-### 2. `util/PermissionHelper.kt` ❌
+- [android/app/src/main/java/com/realitylink/ui/checkout/CheckoutScreen.kt](android/app/src/main/java/com/realitylink/ui/checkout/CheckoutScreen.kt)
+  - 平台选择与自动代理执行
+  - 手动兜底入口
+  - 代理步骤状态解释
+  - 返回首页、稍后处理
+  - 帮助中心入口
 
-```kotlin
-// 处理相机 + 麦克风权限请求的封装
-fun checkAndRequestPermissions(activity: Activity, onGranted: () -> Unit)
+### 用户资料与历史（完成 ✅）
+
+- [android/app/src/main/java/com/realitylink/ui/profile/ProfileScreen.kt](android/app/src/main/java/com/realitylink/ui/profile/ProfileScreen.kt)
+  - 资料编辑、预算校验、恢复当前资料
+  - 统一反馈面板接入
+
+- [android/app/src/main/java/com/realitylink/ui/history/HistoryScreen.kt](android/app/src/main/java/com/realitylink/ui/history/HistoryScreen.kt)
+  - 历史列表与加载失败恢复
+
+- [android/app/src/main/java/com/realitylink/ui/history/HistoryDetailScreen.kt](android/app/src/main/java/com/realitylink/ui/history/HistoryDetailScreen.kt)
+  - 候选图展示
+  - Phase3 缓存预检查
+  - 原商品页打开
+  - 从历史快速回流 3D 建模
+
+### 帮助中心（完成 ✅）
+
+- [android/app/src/main/java/com/realitylink/ui/help/HelpCenterScreen.kt](android/app/src/main/java/com/realitylink/ui/help/HelpCenterScreen.kt)
+  - 首次使用建议
+  - AR 预览前检查
+  - Phase3 缓存解释
+  - 自动代理说明
+  - FAQ 与任务快捷返回
+
+## 最近五轮优化摘要
+
+### 第一轮
+
+- 首页、推荐页、历史页、重构页、资料页补充了状态反馈、恢复动作和流程提示。
+
+### 第二轮
+
+- 新增帮助中心、AR 前置预检查、后台继续能力，并同步更新启发式评估文档。
+
+### 第三轮
+
+- 新增统一反馈组件 `FeedbackPanel`。
+- 登录、首页、历史、资料、重构页面已经开始共享一致的错误提示结构。
+- 启发式评估文档已同步记录第三轮修订与分数调整。
+
+### 第四轮
+
+- 新增轻量错误类型映射，推荐页、AR 页和下单页开始使用更一致的错误标题与恢复建议。
+- 推荐页、AR 页、下单页进一步接入统一反馈语义，减少页面各自维护错误文案的情况。
+- 启发式评估文档已同步记录第四轮修订与分数微调。
+
+### 第五轮
+
+- `SharedFlowViewModel` 开始统一翻译网络异常、超时、HTTP 状态码等底层错误，减少页面直接显示技术性异常文本。
+- 登录、历史、分析、检索、重构、自动代理链路现在共享一套更稳定的用户可读错误文案。
+- 启发式评估文档已同步记录第五轮修订与一致性分数微调。
+
+## 仍建议继续投入的方向
+
+### P1
+
+- 建立错误类型字典，把网络问题、权限问题、设备能力问题、服务端失败区分开。
+- 建立全局反馈层，把局部反馈组件进一步升级为统一的全局策略。
+- 增加“最近秒开模型”“最近一次推荐”“常用平台组合”等高频复用入口。
+
+### P2
+
+- 继续统一图标 API 与页面视觉节奏。
+- 压缩部分页面的信息密度，做更细的渐进式披露。
+- 将帮助中心升级为场景化引导或问题诊断助手。
+
+## 验证方式
+
+最近一次 Android 编译验证命令：
+
+```powershell
+if (Test-Path .\android\gradlew.bat) { Set-Location .\android }; .\gradlew.bat :app:compileDebugKotlin
 ```
 
-### 3. `MainActivity.kt` — 需要完全重写 ❌
-
-当前 `MainActivity.kt` 仍是旧版本（四Phase卡片首页）。需要替换为新版：
-
-```kotlin
-class MainActivity : ComponentActivity() {
-    override fun onCreate(...) {
-        // 请求相机 + 麦克风权限
-        setContent {
-            RealityLinkTheme {
-                val viewModel: SharedFlowViewModel = viewModel()
-                val state by viewModel.state.collectAsState()
-
-                // 系统返回键处理
-                BackHandler(enabled = state.currentScreen != FlowScreen.Home) {
-                    viewModel.goBack()
-                }
-
-                when (state.currentScreen) {
-                    FlowScreen.Home          -> HomeScreen(state, viewModel)
-                    FlowScreen.Products      -> ProductListScreen(state, viewModel)
-                    FlowScreen.Reconstruction -> ReconstructionScreen(state, viewModel)
-                    FlowScreen.ARPreview     -> ARPreviewScreen(state, viewModel)
-                    FlowScreen.Checkout      -> CheckoutScreen(state, viewModel)
-                    FlowScreen.Legacy        -> LegacyTestScreen(onBack = { viewModel.goBack() })
-                }
-            }
-        }
-    }
-}
-```
-
-### 4. `build.gradle.kts` — 确认依赖 ❌
-
-当前实现用 `when(state.currentScreen)` 手动路由，**不需要** Navigation Compose。
-确认以下依赖已存在（绝大部分已有，仅供核查）：
-
-```kotlin
-implementation("androidx.activity:activity-compose:1.8.2")          // BackHandler
-implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
-implementation("androidx.camera:camera-core:1.3.1")
-implementation("androidx.camera:camera-camera2:1.3.1")
-implementation("androidx.camera:camera-lifecycle:1.3.1")
-implementation("androidx.camera:camera-view:1.3.1")
-```
-
----
-
-## 注意事项
-
-### LegacyTestScreen 的内容来源
-
-直接从现有 `MainActivity.kt` 中复制以下 Composable 函数（**不要删除原始函数，复制后再整体替换 MainActivity**）：
-
-| 函数 | 大约行号 |
-|------|---------|
-| `IntentPerceptionScreen` | ~357 |
-| `ThreeDReconstructionScreen` | ~735 |
-| `ReconstructionStepCard` | ~930 |
-| `StatusDot` | ~965 |
-| `titleOf` / `actionLabel` / `statusText` | ~985 |
-| `ARRenderingScreen` | ~1000 |
-| `AgentExecutionScreen` | ~1075 |
-| `AgentStepItem` | ~1145 |
-
-`LegacyTestScreen` 的顶层结构参考：
-
-```kotlin
-@Composable
-fun LegacyTestScreen(onBack: () -> Unit) {
-    var legacyPage by remember { mutableStateOf(LegacyPage.Home) }
-
-    when (legacyPage) {
-        LegacyPage.Home -> LegacyHomeScreen(
-            onBack = onBack,
-            onNavigate = { legacyPage = it }
-        )
-        LegacyPage.Phase1 -> IntentPerceptionScreen(onBack = { legacyPage = LegacyPage.Home })
-        LegacyPage.Phase2 -> ThreeDReconstructionScreen(onBack = { legacyPage = LegacyPage.Home })
-        LegacyPage.Phase3 -> ARRenderingScreen(onBack = { legacyPage = LegacyPage.Home })
-        LegacyPage.Phase4 -> AgentExecutionScreen(onBack = { legacyPage = LegacyPage.Home })
-    }
-}
-
-enum class LegacyPage { Home, Phase1, Phase2, Phase3, Phase4 }
-```
-
-### 其他注意点
-
-1. **相机权限**：`HomeScreen.kt` 使用 CameraX，`MainActivity` 需在 `onCreate` 中先请求 `CAMERA` 和 `RECORD_AUDIO` 权限，未授权时 CameraX 会静默失败。
-
-2. **`SharedFlowViewModel` 中的 `downloadImageBytes`**：使用 OkHttp 同步调用包在 `Dispatchers.IO` 中，需确保导入：
-   ```kotlin
-   import kotlinx.coroutines.Dispatchers
-   import kotlinx.coroutines.withContext
-   ```
-
-3. **保留不动的文件**（不需要修改）：
-   - `ar/ARViewActivity.kt`
-   - `ar/ARGaussianView.kt`
-   - `ar/rendering/`
-   - `data/AppContainer.kt`
-   - `data/RealityLinkRepository.kt`
-   - `network/ApiClient.kt`
-   - `network/RealityLinkApi.kt`
-   - `ui/IntentPerceptionViewModel.kt`（LegacyTestScreen 中依赖）
-   - `ui/ReconstructionViewModel.kt`（LegacyTestScreen 中依赖）
+当前结果：编译通过。

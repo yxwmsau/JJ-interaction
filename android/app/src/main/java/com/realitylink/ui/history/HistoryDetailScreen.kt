@@ -1,5 +1,8 @@
 package com.realitylink.ui.history
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,20 +14,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.realitylink.ui.CandidateProduct
@@ -49,6 +58,7 @@ fun HistoryDetailScreen(
     state: FlowState,
     viewModel: SharedFlowViewModel,
 ) {
+    val context = LocalContext.current
     val record = state.selectedHistoryRecord
     if (record == null) {
         viewModel.goBack()
@@ -56,9 +66,8 @@ fun HistoryDetailScreen(
     }
 
     val candidates = extractCandidates(record.rawResult)
-
-    LaunchedEffect(record.id) {
-        val products = candidates.map {
+    val candidateProducts = remember(candidates) {
+        candidates.map {
             CandidateProduct(
                 title = it.title,
                 platform = it.platform,
@@ -70,7 +79,10 @@ fun HistoryDetailScreen(
                 depthCm = it.depthCm,
             )
         }
-        viewModel.precheckHistoryCandidates(products)
+    }
+
+    LaunchedEffect(record.id) {
+        viewModel.precheckHistoryCandidates(candidateProducts)
     }
 
     Scaffold(
@@ -79,7 +91,7 @@ fun HistoryDetailScreen(
                 title = { Text("历史详情") },
                 navigationIcon = {
                     IconButton(onClick = { viewModel.goBack() }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
             )
@@ -120,6 +132,32 @@ fun HistoryDetailScreen(
                 }
             }
 
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "共 ${candidates.size} 个候选结果",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "预计秒开：表示历史里已经有可复用的 3D 模型；需建模：会重新生成。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (state.historyCacheCheckingKeys.isNotEmpty()) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        TextButton(onClick = { viewModel.precheckHistoryCandidates(candidateProducts) }) {
+                            Text("重新检测缓存")
+                        }
+                    }
+                }
+            }
+
             if (candidates.isEmpty()) {
                 item {
                     Card(modifier = Modifier
@@ -148,6 +186,16 @@ fun HistoryDetailScreen(
                     val hintKey = historyCandidateHintKey(c)
                     val isChecking = state.historyCacheCheckingKeys.contains(hintKey)
                     val cacheHint = state.historyCacheHints[hintKey]
+                    val candidateProduct = CandidateProduct(
+                        title = c.title,
+                        platform = c.platform,
+                        productUrl = c.productUrl,
+                        imageUrl = c.imageUrl,
+                        priceCny = c.priceCny.toDoubleOrNull(),
+                        widthCm = c.widthCm,
+                        heightCm = c.heightCm,
+                        depthCm = c.depthCm,
+                    )
                     Card(modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)) {
@@ -172,37 +220,58 @@ fun HistoryDetailScreen(
                             if (c.dimensionsText.isNotBlank()) {
                                 Text("尺寸：${c.dimensionsText}", style = MaterialTheme.typography.bodySmall)
                             }
+                            Text(
+                                text = when {
+                                    isChecking -> "缓存状态：正在检查是否已有历史模型..."
+                                    cacheHint == true -> "缓存状态：预计秒开，可直接复用历史 3D 模型。"
+                                    cacheHint == false -> "缓存状态：未命中缓存，将重新执行建模。"
+                                    else -> "缓存状态：尚未获取，请稍候。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    cacheHint == true -> MaterialTheme.colorScheme.primary
+                                    cacheHint == false -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                             if (c.productUrl.isNotBlank()) {
                                 Text(
-                                    text = c.productUrl,
+                                    text = "商品页链接已保存，可直接回到原商品页查看。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
 
-                            FilledTonalButton(
-                                onClick = {
-                                    viewModel.selectProduct(
-                                        CandidateProduct(
-                                            title = c.title,
-                                            platform = c.platform,
-                                            productUrl = c.productUrl,
-                                            imageUrl = c.imageUrl,
-                                            priceCny = c.priceCny.toDoubleOrNull(),
-                                            widthCm = c.widthCm,
-                                            heightCm = c.heightCm,
-                                            depthCm = c.depthCm,
-                                        )
-                                    )
-                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                val btnText = when {
-                                    isChecking -> "重新3D建模（检测中...）"
-                                    cacheHint == true -> "重新3D建模（预计秒开）"
-                                    cacheHint == false -> "重新3D建模（需建模）"
-                                    else -> "重新3D建模"
+                                FilledTonalButton(
+                                    onClick = { viewModel.selectProduct(candidateProduct) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    val btnText = when {
+                                        isChecking -> "重新3D建模（检测中）"
+                                        cacheHint == true -> "重新3D建模（预计秒开）"
+                                        cacheHint == false -> "重新3D建模（需建模）"
+                                        else -> "重新3D建模"
+                                    }
+                                    Text(btnText)
                                 }
-                                Text(btnText)
+                                if (c.productUrl.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(c.productUrl)))
+                                            } catch (_: Exception) {
+                                                Toast.makeText(context, "无法打开商品页", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("打开商品页")
+                                    }
+                                }
                             }
                         }
                     }
