@@ -51,9 +51,9 @@ fun ARPreviewScreen(
     var arReadiness by remember { mutableStateOf(evaluateArReadiness(context)) }
     val arFeedback = resolveArFeedback(arLaunchError, arReturnHint)
     val modelOriginText = if (state.reconstructionCacheHit) {
-        "当前 AR 使用的是历史缓存模型，返回速度会更稳定。"
+        "当前使用历史缓存模型。"
     } else {
-        "当前 AR 使用的是刚生成的新模型，建议重点检查比例与摆放位置。"
+        "当前使用最新生成模型。"
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -63,10 +63,6 @@ fun ARPreviewScreen(
 
     fun launchArPreview() {
         arReadiness = evaluateArReadiness(context)
-        if (!arReadiness.canLaunch) {
-            arLaunchError = arReadiness.detail
-            return
-        }
         arLaunchError = null
         arReturnHint = null
         val intent = Intent(context, ARViewActivity::class.java).apply {
@@ -141,14 +137,8 @@ fun ARPreviewScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "在真实环境中查看3D商品效果",
+                    "进入相机后查看真实摆放效果",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "支持拖拽移动 · 双指缩放 · 旋转调整",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -161,22 +151,17 @@ fun ARPreviewScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "开始前建议确认",
+                            text = "进入后优先检查",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "1. 先看商品与地面的比例是否自然",
+                            text = "比例是否自然，动线是否被遮挡。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = "2. 再看动线是否被遮挡，是否影响通行",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "3. 如果定位不稳，缓慢移动手机重新寻找平面",
+                            text = "如果定位不稳，缓慢移动手机重新寻找平面。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -199,12 +184,17 @@ fun ARPreviewScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "设备预检查：${arReadiness.headline}",
+                            text = "设备状态：${arReadiness.headline}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = arReadiness.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Text(
+                            text = "不影响先尝试进入，相机页会继续处理权限和 ARCore。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
@@ -265,7 +255,6 @@ fun ARPreviewScreen(
                 Spacer(modifier = Modifier.height(32.dp))
                 Button(
                     onClick = { launchArPreview() },
-                    enabled = arReadiness.canLaunch,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -273,11 +262,7 @@ fun ARPreviewScreen(
                 ) {
                     Icon(Icons.Default.CameraAlt, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (arReadiness.requiresInstallOrUpdate) "安装/更新 ARCore 后进入"
-                        else "启动 AR 相机",
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Text("启动 AR 相机", fontWeight = FontWeight.Bold)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -294,22 +279,6 @@ fun ARPreviewScreen(
                     Text("跳过 AR，直接进入下单")
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    ),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("技术说明", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("• ARCore 空间追踪定位", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("• 3D Gaussian Splatting 渲染 (开发中)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("• 需要支持 ARCore 的真机设备", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
             }
         }
 

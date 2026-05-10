@@ -1,5 +1,6 @@
 package com.realitylink.network
 
+import android.os.Build
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import com.google.gson.FieldNamingPolicy
@@ -14,10 +15,10 @@ import java.util.concurrent.TimeUnit
  */
 object ApiClient {
 
-    // 云端服务地址 - 开发环境
-    // 当前默认值用于真机调试（同一局域网）。
-    // 若切换到 Android 模拟器，请改回 10.0.2.2。
-    private const val BASE_URL = "http://172.20.10.2:38000/"
+    // 开发环境下自动区分模拟器与真机，避免频繁手动切换地址。
+    private const val EMULATOR_BASE_URL = "http://10.0.2.2:38000/"
+    private const val LAN_BASE_URL = "http://172.20.10.2:38000/"
+    private val BASE_URL = if (isProbablyRunningOnEmulator()) EMULATOR_BASE_URL else LAN_BASE_URL
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY
@@ -70,5 +71,22 @@ object ApiClient {
         }
         val encoded = java.net.URLEncoder.encode(originalUrl, "UTF-8")
         return "${BASE_URL}api/v1/retrieval/image?url=$encoded"
+    }
+
+    private fun isProbablyRunningOnEmulator(): Boolean {
+        val fingerprint = Build.FINGERPRINT.lowercase()
+        val model = Build.MODEL.lowercase()
+        val brand = Build.BRAND.lowercase()
+        val device = Build.DEVICE.lowercase()
+        val product = Build.PRODUCT.lowercase()
+
+        return fingerprint.startsWith("generic") ||
+            fingerprint.contains("emulator") ||
+            model.contains("emulator") ||
+            model.contains("android sdk built for") ||
+            (brand.startsWith("generic") && device.startsWith("generic")) ||
+            product.contains("sdk") ||
+            product.contains("emulator") ||
+            product.contains("simulator")
     }
 }

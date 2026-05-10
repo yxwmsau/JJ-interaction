@@ -97,12 +97,12 @@ fun CheckoutScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "你可以直接让代理自动执行以图搜同款，也可以手动打开平台作为兜底方案。",
+                        text = "可直接自动检索，也可手动打开平台兜底。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                     Text(
-                        text = "当前已选择 $selectedPlatformCount 个平台；系统会自动防止你取消最后一个平台。",
+                        text = "当前已选 $selectedPlatformCount 个平台。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -209,7 +209,7 @@ fun CheckoutScreen(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "建议保留 2-3 个平台，方便对比价格与同款结果。",
+                "建议保留 2-3 个平台做对比。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -258,7 +258,7 @@ fun CheckoutScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "如果自动代理失败，或你想自己判断结果，可直接唤起平台搜索：$searchKeyword",
+                            text = "需要自己判断时，可直接搜索：$searchKeyword",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

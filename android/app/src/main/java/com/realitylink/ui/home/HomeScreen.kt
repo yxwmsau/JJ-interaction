@@ -139,12 +139,12 @@ fun HomeScreen(
     }
 
     val captureEnabled = !state.analyzeLoading && !isListening && !state.isTranscribing
-    val inputModeLabel = if (showTextInput) "当前方式：文字补充" else "当前方式：语音优先"
+    val inputModeLabel = if (showTextInput) "文字补充" else "语音优先"
     val statusMessage = when {
-        isListening -> "正在收音，点击中间按钮结束录音后会自动转写。"
-        state.isTranscribing -> "语音正在转成文字，完成后可直接开始分析。"
-        voiceText.isNotBlank() -> "需求已记录，右侧按钮会拍照并进入商品推荐。"
-        else -> "还没有输入需求；直接分析也可以，系统会先按默认场景给出推荐。"
+        isListening -> "正在录音，点中间按钮结束。"
+        state.isTranscribing -> "正在转写，完成后可直接分析。"
+        voiceText.isNotBlank() -> "需求已记录，点右侧按钮开始分析。"
+        else -> "可先说需求，也可直接开始。"
     }
 
     fun captureAndAnalyze() {
@@ -279,9 +279,9 @@ fun HomeScreen(
         ) {
             // Instruction hint
             Text(
-                text = "对准你想改造的空间，说出你的需求",
+                text = "对准空间，补充需求后开始分析",
                 color = Color.White.copy(alpha = 0.9f),
-                fontSize = 16.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
             )
 
@@ -297,20 +297,14 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "三步完成推荐",
+                        text = "拍空间 -> 说需求 -> 开始分析",
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "1. 对准目标区域  2. 说出风格/预算  3. 点击右侧按钮拍照并分析",
+                        text = "不方便说话时，可切到文字输入。",
                         color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                    )
-                    Text(
-                        text = "提示：如果现场不方便说话，可切换到文字输入；如果不输入需求，系统也会先给出默认推荐。",
-                        color = Color.White.copy(alpha = 0.72f),
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                     )
@@ -329,7 +323,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = inputModeLabel,
+                        text = "当前方式：$inputModeLabel",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -373,10 +367,10 @@ fun HomeScreen(
                                     else -> "你有一个待处理任务"
                                 },
                                 summary = when (state.agentStatus) {
-                                    "running" -> "你可以先返回首页继续浏览，稍后再回到下单页查看进度。"
-                                    "waiting_confirmation" -> "系统已经停在确认点，只有你确认后才会继续自动化操作。"
-                                    "failed" -> "自动代理失败不会丢失当前商品，你仍可继续使用手动平台入口。"
-                                    "completed" -> "自动同款检索已经完成，你可以回到下单页继续处理结果。"
+                                    "running" -> "你可以先回首页，稍后再看下单进度。"
+                                    "waiting_confirmation" -> "系统停在确认点，确认后才会继续。"
+                                    "failed" -> "自动代理未完成，但手动入口仍可用。"
+                                    "completed" -> "同款检索已完成，可回到下单页继续。"
                                     else -> ""
                                 },
                                 primaryLabel = "前往下单页",
@@ -389,7 +383,7 @@ fun HomeScreen(
                         reconstructionRunning -> {
                             HomeTaskCard(
                                 title = "3D 建模正在后台进行",
-                                summary = "当前阶段：${stageMessageForHome(state.reconstructionStage)}。你可以先查看历史或帮助中心，稍后再回来。",
+                                summary = "当前阶段：${stageMessageForHome(state.reconstructionStage)}。可先离开，任务会继续。",
                                 primaryLabel = "继续查看",
                                 onPrimary = { viewModel.navigateTo(FlowScreen.Reconstruction) },
                                 secondaryLabel = "查看帮助",
@@ -401,9 +395,9 @@ fun HomeScreen(
                             HomeTaskCard(
                                 title = "3D 模型已经准备好",
                                 summary = if (state.reconstructionCacheHit) {
-                                    "这次命中了 Phase3 缓存，建议直接进入 AR 预览确认摆放效果。"
+                                    "命中缓存，可直接进入 AR。"
                                 } else {
-                                    "新的 3D 模型已生成完成，可以直接进入 AR 预览。"
+                                    "模型已就绪，可直接进入 AR。"
                                 },
                                 primaryLabel = "进入 AR 预览",
                                 onPrimary = { viewModel.goToARPreview() },
