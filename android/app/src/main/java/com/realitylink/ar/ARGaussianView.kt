@@ -45,8 +45,9 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
         // 设置高质量的 EGL 配置：RGBA8888 + 16位深度缓冲 + 无模板缓冲
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         
-        // 设置透明背景以获得更好的AR融合效果
-        holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        // 相机背景直接绘制在当前 GL Surface 上，保持 opaque 更稳定，避免真机出现黑底/空白预览。
+        holder.setFormat(android.graphics.PixelFormat.OPAQUE)
+        keepScreenOn = true
         
         // 传递Context给渲染器
         renderer.setContext(context)
@@ -69,6 +70,11 @@ class ARGaussianView(context: Context) : GLSurfaceView(context) {
      * 初始化ARCore Session
      */
     fun setupARSession(context: Context) {
+        session?.let { existingSession ->
+            renderer.session = existingSession
+            return
+        }
+
         try {
             android.util.Log.d("ARGaussianView", "开始初始化 ARCore Session")
             val sess = Session(context)
@@ -454,6 +460,11 @@ class ARGaussianRenderer : GLSurfaceView.Renderer {
         }
         
         val camera = frame.camera
+
+        if (camera.trackingState != lastTrackingState) {
+            lastTrackingState = camera.trackingState
+            trackingStateListener?.invoke(camera.trackingState.name)
+        }
 
         if (camera.trackingState != TrackingState.TRACKING) {
             android.util.Log.d("ARGaussianRenderer", "相机追踪状态: ${camera.trackingState}")

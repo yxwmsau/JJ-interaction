@@ -2,6 +2,7 @@ package com.realitylink.ar
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -27,10 +28,17 @@ class ARViewActivity : ComponentActivity() {
 
     private var arView: ARGaussianView? = null
     private var installRequested: Boolean = false
+    private var cameraPermissionRequested: Boolean = false
     private var overlayText: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val density = resources.displayMetrics.density
+        val overlayHorizontalPadding = (18 * density).toInt()
+        val overlayVerticalPadding = (14 * density).toInt()
+        val overlayHorizontalMargin = (20 * density).toInt()
+        val overlayTopMargin = (24 * density).toInt()
 
         val root = FrameLayout(this)
         setContentView(root)
@@ -42,13 +50,9 @@ class ARViewActivity : ComponentActivity() {
                     when (trackingState) {
                         "TRACKING" -> hideOverlay()
                         "PAUSED" -> showOverlay(
-                            "🔄 正在初始化 AR 追踪...\n\n" +
-                            "💡 提示：\n" +
-                            "• 缓慢左右移动手机\n" +
-                            "• 确保光线充足\n" +
-                            "• 对准有纹理的表面（不要对着白墙）"
+                            "正在识别空间。\n缓慢移动手机，并对准光线充足、有纹理的区域。"
                         )
-                        "STOPPED" -> showOverlay("AR 追踪已停止")
+                        "STOPPED" -> showOverlay("AR 追踪已中断，请返回后重试。")
                     }
                 }
             }
@@ -81,19 +85,33 @@ class ARViewActivity : ComponentActivity() {
 
         overlayText = TextView(this).apply {
             visibility = View.GONE
-            setPadding(24, 24, 24, 24)
-            setBackgroundColor(0xDD000000.toInt())  // 更不透明
+            setPadding(
+                overlayHorizontalPadding,
+                overlayVerticalPadding,
+                overlayHorizontalPadding,
+                overlayVerticalPadding,
+            )
+            background = GradientDrawable().apply {
+                cornerRadius = 28f * density
+                setColor(0xD9191C20.toInt())
+            }
             setTextColor(0xFFFFFFFF.toInt())
-            textSize = 16f
-            gravity = Gravity.CENTER
+            textSize = 14f
+            gravity = Gravity.CENTER_VERTICAL
+            setLineSpacing(0f, 1.1f)
+            elevation = 12f * density
         }
         root.addView(
             overlayText,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,  // 改为居中显示
-            ),
+                Gravity.TOP,
+            ).apply {
+                leftMargin = overlayHorizontalMargin
+                topMargin = overlayTopMargin
+                rightMargin = overlayHorizontalMargin
+            },
         )
 
         if (!hasCameraPermission()) {
@@ -105,13 +123,17 @@ class ARViewActivity : ComponentActivity() {
         super.onResume()
 
         if (!hasCameraPermission()) {
-            requestCameraPermission()
-            showOverlay("需要相机权限才能进入 AR。请授权后重试。")
+            if (!cameraPermissionRequested) {
+                requestCameraPermission()
+            }
+            showOverlay("需要相机权限后才能显示实时画面。")
             return
         }
 
+        cameraPermissionRequested = false
+
         // Quick availability check first; emulator often reports unsupported.
-        when (val availability = ArCoreApk.getInstance().checkAvailability(this)) {
+        when (ArCoreApk.getInstance().checkAvailability(this)) {
             ArCoreApk.Availability.SUPPORTED_INSTALLED,
             ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD,
             ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED -> {
@@ -119,8 +141,7 @@ class ARViewActivity : ComponentActivity() {
             }
             else -> {
                 showOverlay(
-                    "当前设备/模拟器不支持 ARCore。\n" +
-                        "建议：使用真机（支持 ARCore）或创建支持 AR 的 Emulator 镜像（Google APIs）并在 Extended Controls 启用 AR。",
+                    "当前设备不支持 ARCore。\n建议改用支持 ARCore 的真机。",
                 )
                 // Keep activity visible (no crash), but don't attempt to start AR session.
                 return
@@ -132,7 +153,7 @@ class ARViewActivity : ComponentActivity() {
             when (ArCoreApk.getInstance().requestInstall(this, !installRequested)) {
                 ArCoreApk.InstallStatus.INSTALL_REQUESTED -> {
                     installRequested = true
-                    showOverlay("正在请求安装/更新 ARCore…安装完成后返回即可。")
+                    showOverlay("正在请求安装或更新 ARCore，请按系统提示完成。")
                     return
                 }
                 ArCoreApk.InstallStatus.INSTALLED -> {
@@ -140,18 +161,18 @@ class ARViewActivity : ComponentActivity() {
                 }
             }
         } catch (_: UnavailableUserDeclinedInstallationException) {
-            showOverlay("你拒绝了 ARCore 安装/更新，无法进入 AR。")
+            showOverlay("你已取消 ARCore 安装或更新。")
             return
         }
 
         try {
             arView?.setupARSession(this)
         } catch (e: UnavailableArcoreNotInstalledException) {
-            showOverlay("ARCore 未安装。\n请从 Google Play 安装 'Google Play Services for AR'")
+            showOverlay("ARCore 未安装，请先安装 Google Play Services for AR。")
             android.util.Log.e("ARViewActivity", "ARCore not installed", e)
             return
         } catch (e: UnavailableApkTooOldException) {
-            showOverlay("ARCore 版本过旧，需要更新。\n请更新 Google Play Services for AR")
+            showOverlay("ARCore 版本过旧，请先更新后再试。")
             android.util.Log.e("ARViewActivity", "ARCore too old", e)
             return
         } catch (e: UnavailableSdkTooOldException) {
@@ -159,24 +180,21 @@ class ARViewActivity : ComponentActivity() {
             android.util.Log.e("ARViewActivity", "SDK incompatible", e)
             return
         } catch (e: UnavailableDeviceNotCompatibleException) {
-            showOverlay("设备不兼容 ARCore。\n请访问 developers.google.com/ar/devices 查看兼容设备列表")
+            showOverlay("当前设备不兼容 ARCore。")
             android.util.Log.e("ARViewActivity", "Device not compatible", e)
             return
         } catch (e: SecurityException) {
-            showOverlay("缺少相机权限，无法进入 AR。\n请在设置中授予相机权限")
+            showOverlay("缺少相机权限，请在系统设置中授予后重试。")
             android.util.Log.e("ARViewActivity", "Camera permission denied", e)
             return
         } catch (e: Exception) {
-            showOverlay("AR 初始化失败：${e.message}\n请查看 Logcat 了解详情")
+            showOverlay("AR 初始化失败，请返回后重试。")
             android.util.Log.e("ARViewActivity", "AR setup failed", e)
             return
         }
 
         if (arView?.hasSession() != true) {
-            showOverlay(
-                "AR Session 初始化失败（模拟器常见）。\n" +
-                    "请使用真机验证 AR 路径。",
-            )
+            showOverlay("AR Session 初始化失败，请改用真机重试。")
             return
         }
 
@@ -215,6 +233,7 @@ class ARViewActivity : ComponentActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_CAMERA_PERMISSION) {
+            cameraPermissionRequested = false
             // onResume will re-attempt setup.
         }
     }
@@ -224,6 +243,7 @@ class ARViewActivity : ComponentActivity() {
     }
 
     private fun requestCameraPermission() {
+        cameraPermissionRequested = true
         ActivityCompat.requestPermissions(
             this,
             arrayOf(Manifest.permission.CAMERA),
@@ -234,7 +254,7 @@ class ARViewActivity : ComponentActivity() {
     private fun downloadAndLoadLatestModel(taskId: String) {
         lifecycleScope.launch {
             try {
-                showOverlay("正在加载最新模型...\n任务ID: $taskId")
+                showOverlay("正在加载最新模型…")
 
                 val outputFile = withContext(Dispatchers.IO) {
                     val response = com.realitylink.network.ApiClient.api.downloadModel(taskId = taskId, format = "ply")
@@ -258,7 +278,7 @@ class ARViewActivity : ComponentActivity() {
                 hideOverlay()
             } catch (e: Exception) {
                 android.util.Log.e("ARViewActivity", "Failed to download latest model for AR", e)
-                showOverlay("加载最新模型失败，已使用默认模型。\n${e.message}")
+                showOverlay("加载最新模型失败，已改用默认模型。")
                 arView?.loadGaussianModel("bird_rgba.ply")
             }
         }

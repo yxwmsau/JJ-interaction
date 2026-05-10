@@ -11,8 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -26,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -37,6 +38,7 @@ import com.realitylink.ui.SharedFlowViewModel
 import com.realitylink.ui.components.FeedbackPanel
 import com.realitylink.ui.components.resolveArFeedback
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ARPreviewScreen(
     state: FlowState,
@@ -50,10 +52,21 @@ fun ARPreviewScreen(
     var arReturnHint by remember { mutableStateOf<String?>(null) }
     var arReadiness by remember { mutableStateOf(evaluateArReadiness(context)) }
     val arFeedback = resolveArFeedback(arLaunchError, arReturnHint)
+    val scrollState = rememberScrollState()
+    val originalProductUrl = product?.productUrl?.takeIf { it.isNotBlank() }
+    val dimensionText = listOfNotNull(
+        product?.widthCm?.let { "宽 ${it.toInt()}cm" },
+        product?.depthCm?.let { "深 ${it.toInt()}cm" },
+        product?.heightCm?.let { "高 ${it.toInt()}cm" },
+    ).joinToString("  ·  ")
+    val productMetaText = listOfNotNull(
+        product?.priceCny?.let { "¥$it" },
+        dimensionText.takeIf { it.isNotBlank() },
+    ).joinToString("  ·  ")
     val modelOriginText = if (state.reconstructionCacheHit) {
-        "当前使用历史缓存模型。"
+        "历史缓存模型已就绪"
     } else {
-        "当前使用最新生成模型。"
+        "最新模型已就绪"
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -105,219 +118,305 @@ fun ARPreviewScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // AR launch area / placeholder
-        if (!arLaunched) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f),
-                                MaterialTheme.colorScheme.background,
-                            ),
-                        ),
-                    )
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    Icons.Default.ViewInAr,
-                    contentDescription = null,
-                    modifier = Modifier.size(80.dp),
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                )
-                Spacer(modifier = Modifier.height(24.dp))
-                Text(
-                    "AR 沉浸式预览",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "进入相机后查看真实摆放效果",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("AR 实景预览") },
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.goBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { viewModel.goToHelp() }) {
+                        Icon(Icons.Default.HelpOutline, contentDescription = "帮助中心")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Surface(shadowElevation = 8.dp) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Button(
+                        onClick = { launchArPreview() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                        shape = RoundedCornerShape(18.dp),
                     ) {
-                        Text(
-                            text = "进入后优先检查",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "比例是否自然，动线是否被遮挡。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "如果定位不稳，缓慢移动手机重新寻找平面。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = modelOriginText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(Icons.Default.CameraAlt, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("启动 AR 相机", fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.goBack() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("返回建模")
+                        }
+                        FilledTonalButton(
+                            onClick = { viewModel.goToCheckout() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("进入下单")
+                        }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+            }
+        },
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
+                                ),
+                            ),
+                        )
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text(
-                            text = "设备状态：${arReadiness.headline}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = arReadiness.detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                        Text(
-                            text = "不影响先尝试进入，相机页会继续处理权限和 ARCore。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        ) {
+                            Icon(
+                                Icons.Default.ViewInAr,
+                                contentDescription = null,
+                                modifier = Modifier.padding(14.dp).size(28.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "进入相机查看真实摆放",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "重点看比例、遮挡和动线。定位不稳时缓慢移动手机。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!product?.title.isNullOrBlank()) {
+                            Text(
+                                text = product!!.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                            )
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            ) {
+                                Text(
+                                    text = modelOriginText,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+
+                            if (arReadiness.requiresInstallOrUpdate) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                                ) {
+                                    Text(
+                                        text = "首次进入会处理 ARCore",
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (productMetaText.isNotBlank()) {
+                            Text(
+                                text = productMetaText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                ),
+            ) {
+            Column(
+                modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = arReadiness.headline,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = arReadiness.detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (arReadiness.needsCameraPermission) {
+                            FilledTonalButton(onClick = {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }) {
+                                Text("授予相机权限")
+                            }
+                        } else {
+                            TextButton(onClick = { arReadiness = evaluateArReadiness(context) }) {
+                                Text("重新检测")
+                            }
+                        }
+
+                        TextButton(onClick = { viewModel.goToHelp() }) {
+                            Text("查看帮助")
+                        }
+                    }
+                }
+            }
+
+            Card(shape = RoundedCornerShape(22.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "进入后先看这三点",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "1. 比例是否自然",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "2. 是否挡住行走动线",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "3. 点击地面可重新放置",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            if (arFeedback != null) {
+                FeedbackPanel(
+                    title = arFeedback.title,
+                    message = arFeedback.message,
+                    tone = arFeedback.tone,
+                    actions = {
+                        if (!arLaunchError.isNullOrBlank()) {
                             if (arReadiness.needsCameraPermission) {
-                                FilledTonalButton(onClick = {
+                                TextButton(onClick = {
                                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                 }) {
-                                    Text("授予相机权限")
+                                    Text("授予权限")
                                 }
                             } else {
                                 TextButton(onClick = { arReadiness = evaluateArReadiness(context) }) {
-                                    Text("重新检测设备")
+                                    Text("重新检测")
                                 }
                             }
-
                             TextButton(onClick = { viewModel.goToHelp() }) {
                                 Text("查看帮助")
                             }
-                        }
-                    }
-                }
-
-                if (arFeedback != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    FeedbackPanel(
-                        title = arFeedback.title,
-                        message = arFeedback.message,
-                        tone = arFeedback.tone,
-                        actions = {
-                            if (!arLaunchError.isNullOrBlank()) {
-                                if (arReadiness.needsCameraPermission) {
-                                    TextButton(onClick = {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }) {
-                                        Text("授予权限")
-                                    }
-                                } else {
-                                    TextButton(onClick = { arReadiness = evaluateArReadiness(context) }) {
-                                        Text("重新检测")
-                                    }
-                                }
-                                TextButton(onClick = { viewModel.goToHelp() }) {
-                                    Text("查看帮助")
-                                }
-                            } else {
-                                TextButton(onClick = { launchArPreview() }) {
-                                    Text("再次进入")
-                                }
-                                TextButton(onClick = { viewModel.goToCheckout() }) {
-                                    Text("进入下单")
-                                }
+                        } else {
+                            TextButton(onClick = { launchArPreview() }) {
+                                Text("再次进入")
                             }
-                        },
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(32.dp))
-                Button(
-                    onClick = { launchArPreview() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("启动 AR 相机", fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                OutlinedButton(
-                    onClick = { viewModel.goToCheckout() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Icon(Icons.Default.ShoppingCart, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("跳过 AR，直接进入下单")
-                }
-
-            }
-        }
-
-        // Bottom floating panel with product info and actions
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    MaterialTheme.colorScheme.surface,
-                    RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                            TextButton(onClick = { viewModel.goToCheckout() }) {
+                                Text("进入下单")
+                            }
+                        }
+                    },
                 )
-                .padding(20.dp),
-        ) {
-            // Product info
+            }
+
             if (product != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                Card(shape = RoundedCornerShape(22.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            product.title,
+                            text = "商品校对",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
                         )
-                        if (product.priceCny != null) {
+                        Text(
+                            text = product.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                        )
+                        if (productMetaText.isNotBlank()) {
                             Text(
-                                "¥${product.priceCny}",
-                                color = MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        val dimText = listOfNotNull(
-                            product.widthCm?.let { "宽 ${it.toInt()}cm" },
-                            product.depthCm?.let { "深 ${it.toInt()}cm" },
-                            product.heightCm?.let { "高 ${it.toInt()}cm" },
-                        ).joinToString("  ")
-                        if (dimText.isNotBlank()) {
-                            Text(
-                                text = dimText,
+                                text = productMetaText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -325,76 +424,24 @@ fun ARPreviewScreen(
                         Text(
                             text = modelOriginText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (!originalProductUrl.isNullOrBlank()) {
+                            TextButton(
+                                onClick = {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(originalProductUrl)))
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "无法打开原商品页", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            ) {
+                                Text("打开原商品页")
+                            }
+                        }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
             }
-
-            // Action buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { viewModel.goBack() },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("返回建模页")
-                }
-                Button(
-                    onClick = { viewModel.goToCheckout() },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("进入下单环节")
-                }
-            }
-
-            if (!product?.productUrl.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(
-                    onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(product?.productUrl)))
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "无法打开原商品页", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    Text("打开原商品页复核参数")
-                }
-            }
-        }
-
-        // Top back button
-        IconButton(
-            onClick = { viewModel.goBack() },
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(8.dp)
-                .background(Color.Black.copy(alpha = 0.3f), CircleShape),
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
-        }
-
-        IconButton(
-            onClick = { viewModel.goToHelp() },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(8.dp)
-                .background(Color.Black.copy(alpha = 0.3f), CircleShape),
-        ) {
-            Icon(Icons.Default.HelpOutline, "帮助中心", tint = Color.White)
         }
     }
 }
@@ -419,7 +466,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = false,
             needsCameraPermission = true,
             headline = "缺少相机权限",
-            detail = "AR 预览依赖相机权限。请先授权，再重新检测或启动 AR。",
+            detail = "先授予相机权限，再进入 AR 查看实时画面。",
         )
     }
 
@@ -429,7 +476,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = false,
             needsCameraPermission = false,
             headline = "设备已就绪",
-            detail = "当前设备支持 AR 预览，可以直接进入相机查看摆放效果。",
+            detail = "当前设备支持 AR，可直接进入相机查看摆放效果。",
         )
 
         ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED,
@@ -438,7 +485,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = true,
             needsCameraPermission = false,
             headline = "需要安装或更新 ARCore",
-            detail = "点击启动后，系统会请求安装或更新 Google Play Services for AR。",
+            detail = "点击启动后，系统会引导安装或更新 Google Play Services for AR。",
         )
 
         ArCoreApk.Availability.UNKNOWN_CHECKING,
@@ -447,7 +494,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = false,
             needsCameraPermission = false,
             headline = "仍在检测设备能力",
-            detail = "请稍候重新检测；如果持续失败，建议直接查看帮助或跳过 AR。",
+            detail = "请稍候重新检测；如果持续失败，可查看帮助或直接进入下单。",
         )
 
         else -> ArReadiness(
@@ -455,7 +502,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = false,
             needsCameraPermission = false,
             headline = "当前设备不支持 AR",
-            detail = "建议改用支持 ARCore 的真机；你也可以直接进入下单环节，不影响其余流程。",
+            detail = "建议改用支持 ARCore 的真机，或直接进入下单环节。",
         )
     }
 }
