@@ -12,9 +12,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -58,12 +58,6 @@ fun HelpCenterScreen(
         "generating",
         "downloading",
     )
-    val agentNeedsAttention = state.agentStatus in setOf(
-        "running",
-        "waiting_confirmation",
-        "failed",
-        "completed",
-    )
     val modelReady = state.reconstructionStage == "done" && state.selectedProduct != null
 
     val faqs = listOf(
@@ -73,15 +67,15 @@ fun HelpCenterScreen(
         ),
         HelpFaq(
             question = "AR 预览打不开怎么办？",
-            answer = "先看设备是否支持 ARCore，其次确认相机权限是否开启；如果仍失败，可以跳过 AR，不影响下单和历史复用。",
+            answer = "先看设备是否支持 ARCore，其次确认相机权限是否开启；如果仍失败，可以跳过 AR，直接进入商品确认。",
         ),
         HelpFaq(
-            question = "自动代理会替我做什么？",
-            answer = "它会基于当前商品图和你选择的平台执行同款检索流程，但在关键确认点前仍会等待你的明确许可。",
+            question = "商品确认页要看什么？",
+            answer = "商品确认页会展示当前选中的商品、尺寸、价格和来源。购买前请打开原商品页复核最新价格、库存、尺寸和配送信息。",
         ),
         HelpFaq(
-            question = "如果自动代理失败了怎么办？",
-            answer = "失败不会丢失当前商品；你可以回到下单页，直接使用手动平台入口，或返回历史记录重新选择候选。",
+            question = "没有原商品页链接怎么办？",
+            answer = "这说明当前候选缺少可跳转链接。建议返回推荐页或历史记录，重新选择带有商品页链接的候选。",
         ),
         HelpFaq(
             question = "历史记录除了查看，还有什么价值？",
@@ -108,7 +102,7 @@ fun HelpCenterScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (agentNeedsAttention || reconstructionRunning || modelReady) {
+            if (reconstructionRunning || modelReady) {
                 item {
                     Card(shape = RoundedCornerShape(18.dp)) {
                         Column(
@@ -122,7 +116,6 @@ fun HelpCenterScreen(
                             )
                             Text(
                                 text = when {
-                                    agentNeedsAttention -> "同款检索仍在进行或等待处理，你可以随时回到下单页继续。"
                                     reconstructionRunning -> "3D 建模仍在后台进行，你可以回到建模页继续查看。"
                                     else -> "3D 模型已经就绪，建议直接进入 AR 预览做最后确认。"
                                 },
@@ -133,7 +126,6 @@ fun HelpCenterScreen(
                                 FilledTonalButton(
                                     onClick = {
                                         when {
-                                            agentNeedsAttention -> viewModel.navigateTo(FlowScreen.Checkout)
                                             reconstructionRunning -> viewModel.navigateTo(FlowScreen.Reconstruction)
                                             else -> viewModel.goToARPreview()
                                         }
@@ -141,7 +133,6 @@ fun HelpCenterScreen(
                                 ) {
                                     Text(
                                         when {
-                                            agentNeedsAttention -> "前往下单页"
                                             reconstructionRunning -> "继续查看建模"
                                             else -> "进入 AR 预览"
                                         },
@@ -164,7 +155,7 @@ fun HelpCenterScreen(
                         "先在首页拍摄目标区域，并补充风格、预算或尺寸需求。",
                         "在推荐页优先选择主图清晰、尺寸信息完整的商品。",
                         "建模完成后，用 AR 重点检查比例、动线和遮挡关系。",
-                        "最后在下单页决定使用自动代理还是手动打开平台。",
+                        "最后进入商品确认页，并打开原商品页复核购买信息。",
                     ),
                 )
             }
@@ -177,7 +168,7 @@ fun HelpCenterScreen(
                         "优先使用支持 ARCore 的真机；模拟器仅适合开发调试。",
                         "确保相机权限已授权，并尽量在光线充足、有纹理的平面上操作。",
                         "如果系统提示需要安装或更新 ARCore，可以继续启动并按提示完成。",
-                        "若设备不支持 AR，可直接跳过，不影响下单和历史复用。",
+                        "若设备不支持 AR，可直接跳过，进入商品确认页复核商品信息。",
                     ),
                     actionText = if (modelReady) "返回 AR 预览" else null,
                     onAction = if (modelReady) ({ viewModel.goToARPreview() }) else null,
@@ -200,14 +191,14 @@ fun HelpCenterScreen(
 
             item {
                 HelpSectionCard(
-                    title = "自动代理会做什么",
-                    icon = Icons.Default.AutoFixHigh,
+                    title = "商品确认页会做什么",
+                    icon = Icons.Default.OpenInNew,
                     lines = listOf(
-                        "代理会基于当前商品图和已选平台执行同款检索。",
-                        "它会尽量减少手工搜索，但在关键确认点前仍会等待你的明确许可。",
-                        "如果代理失败，手动平台入口仍然可用，不会阻断主流程。",
+                        "展示当前选中的商品、价格、尺寸和来源。",
+                        "保留原商品页跳转，方便你到真实商品页面复核。",
+                        "应用内信息只做辅助，最终购买信息以原商品页为准。",
                     ),
-                    actionText = if (state.selectedProduct != null) "回到下单页" else null,
+                    actionText = if (state.selectedProduct != null) "进入商品确认" else null,
                     onAction = if (state.selectedProduct != null) ({ viewModel.navigateTo(FlowScreen.Checkout) }) else null,
                 )
             }

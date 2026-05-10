@@ -347,39 +347,10 @@ fun HomeScreen(
                 "downloading",
             )
             val reconstructionReady = state.reconstructionStage == "done" && state.selectedProduct != null
-            val agentNeedsAttention = state.agentStatus in setOf(
-                "running",
-                "waiting_confirmation",
-                "failed",
-                "completed",
-            )
 
-            AnimatedVisibility(visible = reconstructionRunning || reconstructionReady || agentNeedsAttention) {
+            AnimatedVisibility(visible = reconstructionRunning || reconstructionReady) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when {
-                        agentNeedsAttention -> {
-                            HomeTaskCard(
-                                title = when (state.agentStatus) {
-                                    "running" -> "同款检索正在后台执行"
-                                    "waiting_confirmation" -> "同款检索等待你的确认"
-                                    "failed" -> "同款检索上次未完成"
-                                    "completed" -> "同款检索已完成"
-                                    else -> "你有一个待处理任务"
-                                },
-                                summary = when (state.agentStatus) {
-                                    "running" -> "你可以先回首页，稍后再看下单进度。"
-                                    "waiting_confirmation" -> "系统停在确认点，确认后才会继续。"
-                                    "failed" -> "自动代理未完成，但手动入口仍可用。"
-                                    "completed" -> "同款检索已完成，可回到下单页继续。"
-                                    else -> ""
-                                },
-                                primaryLabel = "前往下单页",
-                                onPrimary = { viewModel.navigateTo(FlowScreen.Checkout) },
-                                secondaryLabel = "查看帮助",
-                                onSecondary = { viewModel.goToHelp() },
-                            )
-                        }
-
                         reconstructionRunning -> {
                             HomeTaskCard(
                                 title = "3D 建模正在后台进行",

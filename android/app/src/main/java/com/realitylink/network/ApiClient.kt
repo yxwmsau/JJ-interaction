@@ -16,9 +16,9 @@ import java.util.concurrent.TimeUnit
 object ApiClient {
 
     // 开发环境下自动区分模拟器与真机，避免频繁手动切换地址。
-    private const val EMULATOR_BASE_URL = "http://10.0.2.2:38000/"
-    private const val LAN_BASE_URL = "http://172.20.10.2:38000/"
-    private val BASE_URL = if (isProbablyRunningOnEmulator()) EMULATOR_BASE_URL else LAN_BASE_URL
+    private const val EMULATOR_BASE_URL = "http://10.0.2.2:38001/"
+    private const val USB_REVERSE_BASE_URL = "http://127.0.0.1:38001/"
+    private val BASE_URL = if (isProbablyRunningOnEmulator()) EMULATOR_BASE_URL else USB_REVERSE_BASE_URL
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY

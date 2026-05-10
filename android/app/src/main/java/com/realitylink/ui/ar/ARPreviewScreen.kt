@@ -100,7 +100,7 @@ fun ARPreviewScreen(
             arLaunchError = "当前设备无法启动 AR 预览，请确认使用支持 ARCore 的真机。"
         } catch (_: Exception) {
             arLaunched = false
-            arLaunchError = "AR 启动失败，你可以稍后重试，或先进入下单环节。"
+            arLaunchError = "AR 启动失败，你可以稍后重试，或先进入商品确认。"
         }
     }
 
@@ -111,7 +111,7 @@ fun ARPreviewScreen(
             }
             if (event == Lifecycle.Event.ON_RESUME && arLaunched) {
                 arLaunched = false
-                arReturnHint = "已从 AR 返回。你可以再次进入预览确认细节，或直接进入下单环节。"
+                arReturnHint = "已从 AR 返回。你可以再次进入预览确认细节，或直接进入商品确认。"
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -179,7 +179,7 @@ fun ARPreviewScreen(
                         ) {
                             Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("进入下单")
+                            Text("商品确认")
                         }
                     }
                 }
@@ -388,7 +388,7 @@ fun ARPreviewScreen(
                                 Text("再次进入")
                             }
                             TextButton(onClick = { viewModel.goToCheckout() }) {
-                                Text("进入下单")
+                                Text("商品确认")
                             }
                         }
                     },
@@ -494,7 +494,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = false,
             needsCameraPermission = false,
             headline = "仍在检测设备能力",
-            detail = "请稍候重新检测；如果持续失败，可查看帮助或直接进入下单。",
+            detail = "请稍候重新检测；如果持续失败，可查看帮助或直接进入商品确认。",
         )
 
         else -> ArReadiness(
@@ -502,7 +502,7 @@ private fun evaluateArReadiness(context: Context): ArReadiness {
             requiresInstallOrUpdate = false,
             needsCameraPermission = false,
             headline = "当前设备不支持 AR",
-            detail = "建议改用支持 ARCore 的真机，或直接进入下单环节。",
+            detail = "建议改用支持 ARCore 的真机，或直接进入商品确认。",
         )
     }
 }

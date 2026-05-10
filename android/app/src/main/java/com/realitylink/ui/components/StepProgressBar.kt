@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.sp
 fun StepProgressBar(
     currentStep: Int,
     totalSteps: Int = 5,
-    labels: List<String> = listOf("扫描", "推荐", "建模", "预览", "下单"),
+    labels: List<String> = listOf("扫描", "推荐", "建模", "预览", "确认"),
     modifier: Modifier = Modifier,
 ) {
     Row(
